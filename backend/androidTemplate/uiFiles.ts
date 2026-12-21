@@ -3155,20 +3155,27 @@ class PlayerActivity : AppCompatActivity() {
             // Load embed inside a full-bleed iframe matching the web player so providers like 2Embed
             // see proper iframe context (window.self !== window.top), genuine referrerpolicy="no-referrer",
             // and can switch nested mirror iframes without main-frame redirect blocking.
+            val isHdPlay4u = activeServerId.startsWith("hdplay4u")
+            val refPolicy = if (isHdPlay4u) "origin-when-cross-origin" else "no-referrer"
+            val allowAttr = if (isHdPlay4u) {
+                "autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write"
+            } else {
+                "autoplay; fullscreen; picture-in-picture; encrypted-media"
+            }
             val safeSrc = TextUtils.htmlEncode(url)
             val iframeHtml = """<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-<meta name="referrer" content="no-referrer" />
+<meta name="referrer" content="\$refPolicy" />
 <style>
 html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden;}
 iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
 </style>
 </head>
 <body>
-<iframe id="om-player-frame" tabindex="0" src="\$safeSrc" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen="true" referrerpolicy="no-referrer"></iframe>
+<iframe id="om-player-frame" tabindex="0" src="\$safeSrc" allow="\$allowAttr" allowfullscreen="true" referrerpolicy="\$refPolicy"></iframe>
 </body>
 </html>"""
             webView.loadDataWithBaseURL(
@@ -3200,7 +3207,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
             gravity = Gravity.CENTER
         })
         playerPlaceholder.addView(TextView(this).apply {
-            text = "Switch to Server 7 · MultiEmbed (uses IMDb ID directly) or enter a TMDB ID below."
+            text = "Switch to Server 9 · MultiEmbed (uses IMDb ID directly) or enter a TMDB ID below."
             setTextColor(Color.parseColor("#B4B4B8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
@@ -3208,7 +3215,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
         })
 
         val switchBtn = Button(this).apply {
-            text = "Switch to Server 7 · MultiEmbed"
+            text = "Switch to Server 9 · MultiEmbed"
             isAllCaps = false
             setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -3285,15 +3292,40 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
             setPadding(0, UiHelpers.dp(this@PlayerActivity, 4), 0, UiHelpers.dp(this@PlayerActivity, 14))
         })
 
+        val hdhubUrl = StreamSources.getHdhub4uSearchUrl(item)
+        if (hdhubUrl != null) {
+            box.addView(Button(this).apply {
+                text = "Search HDHub4u Downloads (Ad-Blocked In-App)"
+                isAllCaps = false
+                isFocusable = true
+                setTextColor(Color.WHITE)
+                setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+                textSize = 13f
+                background = UiHelpers.focusableBg(UiHelpers.COLOR_ACCENT, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_ACCENT, 1, "#FFFFFF", 2)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@PlayerActivity, 44)).apply {
+                    setMargins(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 10))
+                }
+                setOnClickListener {
+                    sheet.dismiss()
+                    openInAppDownloadBrowser(hdhubUrl, "HDHub4u Search")
+                }
+            })
+        }
+
         val streamripUrl = StreamSources.getStreamripUrl(item, activeSeason, activeEpisode, animeMapping)
         if (streamripUrl != null) {
             box.addView(Button(this).apply {
                 text = "Open Streamrip Mirrors (Ad-Blocked In-App)"
                 isAllCaps = false
-                setTextColor(Color.WHITE)
+                isFocusable = true
+                setTextColor(if (hdhubUrl == null) Color.WHITE else Color.parseColor(UiHelpers.COLOR_TEXT))
                 setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
                 textSize = 13f
-                background = UiHelpers.roundedBg(UiHelpers.COLOR_ACCENT, UiHelpers.btnRadiusDp(), this@PlayerActivity)
+                background = if (hdhubUrl == null) {
+                    UiHelpers.focusableBg(UiHelpers.COLOR_ACCENT, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_ACCENT, 1, "#FFFFFF", 2)
+                } else {
+                    UiHelpers.focusableBg(UiHelpers.COLOR_BG, 4, this@PlayerActivity, UiHelpers.COLOR_BORDER)
+                }
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@PlayerActivity, 44)).apply {
                     setMargins(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 10))
                 }
@@ -3309,9 +3341,10 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
             box.addView(Button(this).apply {
                 text = "Open Vidrift Direct Files (Ad-Blocked In-App)"
                 isAllCaps = false
+                isFocusable = true
                 setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
                 textSize = 13f
-                background = UiHelpers.roundedBg(UiHelpers.COLOR_BG, 4, this@PlayerActivity, UiHelpers.COLOR_BORDER)
+                background = UiHelpers.focusableBg(UiHelpers.COLOR_BG, 4, this@PlayerActivity, UiHelpers.COLOR_BORDER)
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@PlayerActivity, 44)).apply {
                     setMargins(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 12))
                 }

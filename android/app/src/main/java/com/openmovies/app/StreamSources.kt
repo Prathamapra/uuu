@@ -17,22 +17,24 @@ object StreamSources {
         StreamServer("vidrift-movie", "Server 1 · Vidrift", requiresTmdb = true),
         StreamServer("apiplayer-movie", "Server 2 · ApiPlayer", requiresTmdb = true),
         StreamServer("111movies", "Server 3 · 111Movies"),
-        StreamServer("vidsrc-mov", "Server 4 · VidSrc.mov"),
-        StreamServer("vidsrc-buzz", "Server 5 · VidSrc.buzz"),
-        StreamServer("2embed", "Server 6 · 2Embed"),
-        StreamServer("2embed2", "Server 7 · 2Embed2"),
-        StreamServer("multiembed-movie", "Server 8 · MultiEmbed")
+        StreamServer("hdplay4u", "Server 4 · HDPlay4u"),
+        StreamServer("vidsrc-mov", "Server 5 · VidSrc.mov"),
+        StreamServer("vidsrc-buzz", "Server 6 · VidSrc.buzz"),
+        StreamServer("2embed", "Server 7 · 2Embed"),
+        StreamServer("2embed2", "Server 8 · 2Embed2"),
+        StreamServer("multiembed-movie", "Server 9 · MultiEmbed")
     )
 
     val TV_SERVERS = listOf(
         StreamServer("vidrift-tv", "Server 1 · Vidrift", requiresTmdb = true),
         StreamServer("apiplayer-tv", "Server 2 · ApiPlayer", requiresTmdb = true),
         StreamServer("111movies-tv", "Server 3 · 111Movies"),
-        StreamServer("vidsrc-mov-tv", "Server 4 · VidSrc.mov"),
-        StreamServer("vidsrc-buzz-tv", "Server 5 · VidSrc.buzz"),
-        StreamServer("2embed-tv", "Server 6 · 2Embed"),
-        StreamServer("2embed2-tv", "Server 7 · 2Embed2"),
-        StreamServer("multiembed-tv", "Server 8 · MultiEmbed")
+        StreamServer("hdplay4u-tv", "Server 4 · HDPlay4u"),
+        StreamServer("vidsrc-mov-tv", "Server 5 · VidSrc.mov"),
+        StreamServer("vidsrc-buzz-tv", "Server 6 · VidSrc.buzz"),
+        StreamServer("2embed-tv", "Server 7 · 2Embed"),
+        StreamServer("2embed2-tv", "Server 8 · 2Embed2"),
+        StreamServer("multiembed-tv", "Server 9 · MultiEmbed")
     )
 
     val ANIME_SERVERS = listOf(
@@ -102,6 +104,9 @@ object StreamSources {
             "111movies" -> pickImdbOrTmdb(imdbId, tmdbId)?.let {
                 "https://111movies.net/movie/${Uri.encode(it)}"
             }
+            "hdplay4u" -> if (IMDB_REGEX.matches(imdbId)) {
+                "https://hdplay4u.tv/${Uri.encode(imdbId)}"
+            } else null
             else -> null
         }
     }
@@ -125,6 +130,11 @@ object StreamSources {
             "111movies-tv" -> pickImdbOrTmdb(imdbId, tmdbId)?.let {
                 "https://111movies.net/tv/${Uri.encode(it)}/$season/$episode"
             }
+            "hdplay4u-tv" -> if (IMDB_REGEX.matches(imdbId)) {
+                val sPad = season.toString().padStart(2, '0')
+                val ePad = episode.toString().padStart(2, '0')
+                "https://hdplay4u.tv/series/${Uri.encode(imdbId)}/s-$sPad/ep-$ePad"
+            } else null
             "vidsrc-mov-tv" -> pickImdbOrTmdb(imdbId, tmdbId)?.let {
                 "https://vidsrc.mov/embed/tv/${Uri.encode(it)}/$season/$episode"
             }
@@ -185,5 +195,11 @@ object StreamSources {
         } else {
             "https://streamrip.fun/movie/${Uri.encode(tid)}"
         }
+    }
+
+    fun getHdhub4uSearchUrl(item: MediaItem): String? {
+        val query = item.title.trim()
+        if (query.isEmpty() || GENERIC_TITLE_REGEX.matches(query)) return null
+        return "https://hdhub4v.cc/search.html?q=${Uri.encode(query)}"
     }
 }

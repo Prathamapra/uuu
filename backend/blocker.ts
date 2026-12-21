@@ -14,6 +14,8 @@ export const EMBED_DOMAINS = [
   'videm.buzz',
   'vidcore.net',
   'vidcore.io',
+  'hdplay4u.tv',
+  'hdhub4v.cc',
   'player4u.xyz',
   'wishfast.top',
   'vidsrc.mov',

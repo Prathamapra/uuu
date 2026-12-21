@@ -120,8 +120,14 @@ const MOVIE_STREAM_SOURCES: MovieStreamSource[] = [
     },
   },
   {
+    id: 'hdplay4u',
+    label: 'Server 4 · HDPlay4u',
+    getUrl: ({ imdbId }) =>
+      /^tt\d+$/i.test(imdbId) ? `https://hdplay4u.tv/${encodeURIComponent(imdbId)}` : null,
+  },
+  {
     id: 'vidsrc-mov',
-    label: 'Server 4 · VidSrc.mov',
+    label: 'Server 5 · VidSrc.mov',
     getUrl: ({ imdbId, tmdbId }) => {
       const id = pickImdbOrTmdb(imdbId, tmdbId);
       return id ? `https://vidsrc.mov/embed/movie/${encodeURIComponent(id)}` : null;
@@ -129,7 +135,7 @@ const MOVIE_STREAM_SOURCES: MovieStreamSource[] = [
   },
   {
     id: 'vidsrc-buzz',
-    label: 'Server 5 · VidSrc.buzz',
+    label: 'Server 6 · VidSrc.buzz',
     getUrl: ({ imdbId, tmdbId }) => {
       const id = pickImdbOrTmdb(imdbId, tmdbId);
       return id ? `https://vidsrc.buzz/embed/movie/${encodeURIComponent(id)}` : null;
@@ -137,7 +143,7 @@ const MOVIE_STREAM_SOURCES: MovieStreamSource[] = [
   },
   {
     id: '2embed',
-    label: 'Server 6 · 2Embed',
+    label: 'Server 7 · 2Embed',
     getUrl: ({ imdbId, tmdbId }) => {
       const id = pickImdbOrTmdb(imdbId, tmdbId);
       return id ? `https://vidcore.io/movie/${encodeURIComponent(id)}?autoplay=true` : null;
@@ -145,7 +151,7 @@ const MOVIE_STREAM_SOURCES: MovieStreamSource[] = [
   },
   {
     id: '2embed2',
-    label: 'Server 7 · 2Embed2',
+    label: 'Server 8 · 2Embed2',
     getUrl: ({ imdbId, tmdbId }) => {
       const id = pickImdbOrTmdb(imdbId, tmdbId);
       return id ? `https://www.2embed.cc/embed/${encodeURIComponent(id)}` : null;
@@ -153,7 +159,7 @@ const MOVIE_STREAM_SOURCES: MovieStreamSource[] = [
   },
   {
     id: 'multiembed-movie',
-    label: 'Server 8 · MultiEmbed',
+    label: 'Server 9 · MultiEmbed',
     getUrl: ({ imdbId, tmdbId }) =>
       /^tt\d+$/i.test(imdbId)
         ? `https://multiembed.mov/?video_id=${encodeURIComponent(imdbId)}`
@@ -191,8 +197,16 @@ const TV_STREAM_SOURCES: TvStreamSource[] = [
     },
   },
   {
+    id: 'hdplay4u-tv',
+    label: 'Server 4 · HDPlay4u',
+    getUrl: ({ imdbId }, s, e) =>
+      /^tt\d+$/i.test(imdbId)
+        ? `https://hdplay4u.tv/series/${encodeURIComponent(imdbId)}/s-${String(s).padStart(2, '0')}/ep-${String(e).padStart(2, '0')}`
+        : null,
+  },
+  {
     id: 'vidsrc-mov-tv',
-    label: 'Server 4 · VidSrc.mov',
+    label: 'Server 5 · VidSrc.mov',
     getUrl: ({ imdbId, tmdbId }, s, e) => {
       const id = pickImdbOrTmdb(imdbId, tmdbId);
       return id ? `https://vidsrc.mov/embed/tv/${encodeURIComponent(id)}/${s}/${e}` : null;
@@ -200,7 +214,7 @@ const TV_STREAM_SOURCES: TvStreamSource[] = [
   },
   {
     id: 'vidsrc-buzz-tv',
-    label: 'Server 5 · VidSrc.buzz',
+    label: 'Server 6 · VidSrc.buzz',
     getUrl: ({ imdbId, tmdbId }, s, e) => {
       const id = pickImdbOrTmdb(imdbId, tmdbId);
       return id ? `https://vidsrc.buzz/embed/tv/${encodeURIComponent(id)}/${s}/${e}` : null;
@@ -208,7 +222,7 @@ const TV_STREAM_SOURCES: TvStreamSource[] = [
   },
   {
     id: '2embed-tv',
-    label: 'Server 6 · 2Embed',
+    label: 'Server 7 · 2Embed',
     getUrl: ({ imdbId, tmdbId }, s, e) => {
       const id = pickImdbOrTmdb(imdbId, tmdbId);
       return id ? `https://vidcore.io/tv/${encodeURIComponent(id)}/${s}/${e}?autoplay=true` : null;
@@ -216,7 +230,7 @@ const TV_STREAM_SOURCES: TvStreamSource[] = [
   },
   {
     id: '2embed2-tv',
-    label: 'Server 7 · 2Embed2',
+    label: 'Server 8 · 2Embed2',
     getUrl: ({ imdbId, tmdbId }, s, e) => {
       const id = pickImdbOrTmdb(imdbId, tmdbId);
       return id ? `https://www.2embed.cc/embedtv/${encodeURIComponent(id)}&s=${s}&e=${e}` : null;
@@ -224,7 +238,7 @@ const TV_STREAM_SOURCES: TvStreamSource[] = [
   },
   {
     id: 'multiembed-tv',
-    label: 'Server 8 · MultiEmbed',
+    label: 'Server 9 · MultiEmbed',
     getUrl: ({ imdbId, tmdbId }, s, e) =>
       /^tt\d+$/i.test(imdbId)
         ? `https://multiembed.mov/?video_id=${encodeURIComponent(imdbId)}&s=${s}&e=${e}`
@@ -663,6 +677,12 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
     displayEpisode,
   ]);
 
+  const hdhub4uSearchUrl: string | null = useMemo(() => {
+    const query = enrichedMovie.title.trim();
+    if (!query || /^IMDb (?:Feature|Series) \(tt\d+\)$/i.test(query)) return null;
+    return `https://hdhub4v.cc/search.html?q=${encodeURIComponent(query)}`;
+  }, [enrichedMovie.title]);
+
   const progressStorageKey = useMemo(() => {
     if (isAnime) {
       return `openmovies_pos:al:${resolvedAnilistId}:${displayEpisode}`;
@@ -1027,8 +1047,14 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
               height="100%"
               frameBorder="0"
               allowFullScreen
-              allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
-              referrerPolicy="no-referrer"
+              allow={
+                activeSourceId.startsWith('hdplay4u')
+                  ? 'autoplay; encrypted-media; fullscreen; picture-in-picture; clipboard-write'
+                  : 'autoplay; fullscreen; picture-in-picture; encrypted-media'
+              }
+              referrerPolicy={
+                activeSourceId.startsWith('hdplay4u') ? 'origin-when-cross-origin' : 'no-referrer'
+              }
               sandbox={
                 adShield
                   ? 'allow-scripts allow-same-origin allow-forms allow-presentation allow-fullscreen'
@@ -1195,7 +1221,7 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
                       : ''}
                 </h2>
                 <p className="mt-1 max-w-2xl text-xs sm:text-sm text-[var(--om-text-muted)] leading-relaxed">
-                  Choose Streamrip for grouped MKV/MP4 download mirrors with resolution and size badges, or Vidrift to access its built-in file list.
+                  Choose HDHub4u to search downloads by title, Streamrip for grouped MKV/MP4 mirrors, or Vidrift for its built-in file list.
                 </p>
               </div>
               {streamripUrl && (
@@ -1209,8 +1235,30 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
               )}
             </div>
 
-            {streamripUrl || vidriftDownloadUrl ? (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-[var(--om-border)] pt-4">
+            {hdhub4uSearchUrl || streamripUrl || vidriftDownloadUrl ? (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 border-t border-[var(--om-border)] pt-4">
+                {hdhub4uSearchUrl && (
+                  <div className="flex flex-col justify-between gap-3 rounded-lg border border-[var(--om-border)] bg-[var(--om-bg)] p-4">
+                    <div>
+                      <p className="text-sm font-semibold text-[var(--om-text)]">HDHub4u Search</p>
+                      <p className="mt-1 text-xs text-[var(--om-text-muted)] leading-relaxed">
+                        Search direct download releases for &ldquo;{enrichedMovie.title}&rdquo; by title.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href={hdhub4uSearchUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--om-accent)] px-4 py-2 min-h-[40px] text-xs font-semibold text-white hover:bg-[var(--om-accent-hover)] transition-colors whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Search on HDHub4u
+                      </a>
+                    </div>
+                  </div>
+                )}
+
                 {streamripUrl && (
                   <div className="flex flex-col justify-between gap-3 rounded-lg border border-[var(--om-border)] bg-[var(--om-bg)] p-4">
                     <div>
@@ -1224,7 +1272,7 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
                         href={streamripUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--om-accent)] px-4 py-2 min-h-[40px] text-xs font-semibold text-white hover:bg-[var(--om-accent-hover)] transition-colors whitespace-nowrap"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--om-border-strong)] bg-[var(--om-surface)] px-4 py-2 min-h-[40px] text-xs font-semibold text-[var(--om-text)] hover:border-[var(--om-text)] transition-colors whitespace-nowrap"
                       >
                         <Download className="w-3.5 h-3.5" />
                         Download on Streamrip
@@ -1255,7 +1303,9 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
                   </div>
                 )}
               </div>
-            ) : (
+            ) : null}
+
+            {!(streamripUrl && vidriftDownloadUrl) && (
               <div className="border-t border-[var(--om-border)] pt-4 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-xs text-[var(--om-text-muted)]">
                   {resolvingDetails
