@@ -1,0 +1,74 @@
+name: Sync from uuu & Build APK
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-from-uuu
+  cancel-in-progress: false
+
+jobs:
+  sync-and-build:
+    if: github.repository == 'Prathamapra/openmovies'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout openmovies
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Mirror latest code from Prathamapra/uuu
+        id: sync
+        env:
+          SOURCE_REPO: "https://github.com/Prathamapra/uuu.git"
+        run: |
+          rm -rf "${{ runner.temp }}/uuu-src"
+          git clone --depth 1 --branch main "$SOURCE_REPO" "${{ runner.temp }}/uuu-src"
+          NEW_SHA="$(git -C "${{ runner.temp }}/uuu-src" rev-parse HEAD)"
+          OLD_SHA=""
+          if [ -f .last-uuu-sha ]; then
+            OLD_SHA="$(tr -d '[:space:]' < .last-uuu-sha)"
+          fi
+
+          if [ "$NEW_SHA" = "$OLD_SHA" ] && [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "Already synced at ${NEW_SHA}."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          rsync -a --delete \
+            --exclude='.git/' \
+            --exclude='.github/workflows/' \
+            --exclude='.last-uuu-sha' \
+            --exclude='public/OpenMovies.apk' \
+            --exclude='public/apk-manifest.json' \
+            "${{ runner.temp }}/uuu-src/" ./
+
+          printf '%s\n' "$NEW_SHA" > .last-uuu-sha
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+
+          if git diff --cached --quiet; then
+            echo "No file changes from uuu (${NEW_SHA})."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git commit -m "Sync latest updates from uuu (${NEW_SHA:0:7})"
+          git push origin main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Trigger Build Android APK
+        if: steps.sync.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run build-apk.yml --ref main -f publish_release=true
