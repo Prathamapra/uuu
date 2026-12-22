@@ -38,7 +38,8 @@ object StreamSources {
     )
 
     val ANIME_SERVERS = listOf(
-        StreamServer("vidrift-anime", "Server 1 · Vidrift")
+        StreamServer("vidrift-anime", "Server 1 · Vidrift"),
+        StreamServer("zokoanime-anime", "Server 2 · ZokoAnime")
     )
 
     private val GENERIC_TITLE_REGEX = Regex("^IMDb (?:Feature|Series) \\(tt\\d+\\)$", RegexOption.IGNORE_CASE)
@@ -151,15 +152,32 @@ object StreamSources {
         }
     }
 
-    fun getAnimeEmbedUrl(item: MediaItem, episode: Int, dub: Boolean): String {
-        val alId = item.resolvedAnilistId()
-        val poster = item.backdropUrl ?: item.posterUrl
-        return buildVidriftUrl("anilist/${Uri.encode(alId)}/$episode", item.title, poster, dub)
+    fun getAnimeEmbedUrl(
+        serverId: String,
+        item: MediaItem,
+        episode: Int,
+        dub: Boolean,
+        malIdOverride: String? = null
+    ): String? {
+        return when (serverId) {
+            "zokoanime-anime" -> {
+                val malId = item.malId?.takeIf { it.isNotBlank() } ?: malIdOverride?.takeIf { it.isNotBlank() }
+                malId?.let {
+                    val audio = if (dub) "dub" else "sub"
+                    "https://zokoanime.video/stream/mal/${Uri.encode(it)}/$episode/$audio?color=35d5bf"
+                }
+            }
+            else -> {
+                val alId = item.resolvedAnilistId()
+                val poster = item.backdropUrl ?: item.posterUrl
+                buildVidriftUrl("anilist/${Uri.encode(alId)}/$episode", item.title, poster, dub)
+            }
+        }
     }
 
     fun getVidriftDownloadUrl(item: MediaItem, season: Int, episode: Int, dub: Boolean): String? {
         return when (item.mediaType) {
-            "anime" -> getAnimeEmbedUrl(item, episode, dub)
+            "anime" -> getAnimeEmbedUrl("vidrift-anime", item, episode, dub)
             "tv" -> getTvEmbedUrl("vidrift-tv", item, season, episode)
             else -> getMovieEmbedUrl("vidrift-movie", item)
         }
@@ -172,7 +190,7 @@ object StreamSources {
         animeMapping: AnimeTmdbMapping?
     ): String? {
         if (item.mediaType == "anime") {
-            if (animeMapping != null) {
+            if (animeMapping != null && animeMapping.tmdbId.isNotBlank()) {
                 if (animeMapping.mediaType == "movie") {
                     return "https://streamrip.fun/movie/${Uri.encode(animeMapping.tmdbId)}"
                 }

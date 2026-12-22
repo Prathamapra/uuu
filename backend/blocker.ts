@@ -16,6 +16,7 @@ export const EMBED_DOMAINS = [
   'vidcore.io',
   'hdplay4u.tv',
   'hdhub4v.cc',
+  'zokoanime.video',
   'player4u.xyz',
   'wishfast.top',
   'vidsrc.mov',
@@ -139,6 +140,7 @@ export const AD_BLOCK_DOMAINS = [
   'unfortunatelyejectinflected.com',
   'lahochat.com',
   'umami.vidcore.net',
+  'butchestusker.com',
 ];
 
 export function buildPopupGuardScriptBody(isUserscript: boolean): string {

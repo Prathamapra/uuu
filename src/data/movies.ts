@@ -921,6 +921,7 @@ export const CURATED_ANIME: Movie[] = [
   {
     imdbId: 'al-16498',
     anilistId: '16498',
+    malId: '16498',
     mediaType: 'anime',
     title: 'Attack on Titan',
     year: 2013,
@@ -941,6 +942,7 @@ export const CURATED_ANIME: Movie[] = [
   {
     imdbId: 'al-154587',
     anilistId: '154587',
+    malId: '52991',
     mediaType: 'anime',
     title: 'Frieren: Beyond Journey’s End',
     year: 2023,
@@ -961,6 +963,7 @@ export const CURATED_ANIME: Movie[] = [
   {
     imdbId: 'al-113415',
     anilistId: '113415',
+    malId: '40748',
     mediaType: 'anime',
     title: 'JUJUTSU KAISEN',
     year: 2020,
@@ -981,6 +984,7 @@ export const CURATED_ANIME: Movie[] = [
   {
     imdbId: 'al-151807',
     anilistId: '151807',
+    malId: '52299',
     mediaType: 'anime',
     title: 'Solo Leveling',
     year: 2024,
@@ -1001,6 +1005,7 @@ export const CURATED_ANIME: Movie[] = [
   {
     imdbId: 'al-101922',
     anilistId: '101922',
+    malId: '38000',
     mediaType: 'anime',
     title: 'Demon Slayer: Kimetsu no Yaiba',
     year: 2019,
@@ -1021,6 +1026,7 @@ export const CURATED_ANIME: Movie[] = [
   {
     imdbId: 'al-5114',
     anilistId: '5114',
+    malId: '5114',
     mediaType: 'anime',
     title: 'Fullmetal Alchemist: Brotherhood',
     year: 2009,
@@ -1041,6 +1047,7 @@ export const CURATED_ANIME: Movie[] = [
   {
     imdbId: 'al-1535',
     anilistId: '1535',
+    malId: '1535',
     mediaType: 'anime',
     title: 'Death Note',
     year: 2006,
@@ -1061,6 +1068,7 @@ export const CURATED_ANIME: Movie[] = [
   {
     imdbId: 'al-127230',
     anilistId: '127230',
+    malId: '44511',
     mediaType: 'anime',
     title: 'Chainsaw Man',
     year: 2022,
@@ -1081,6 +1089,7 @@ export const CURATED_ANIME: Movie[] = [
   {
     imdbId: 'al-21',
     anilistId: '21',
+    malId: '21',
     mediaType: 'anime',
     title: 'ONE PIECE',
     year: 1999,
@@ -1101,6 +1110,7 @@ export const CURATED_ANIME: Movie[] = [
   {
     imdbId: 'al-199',
     anilistId: '199',
+    malId: '199',
     mediaType: 'anime',
     title: 'Spirited Away',
     year: 2001,

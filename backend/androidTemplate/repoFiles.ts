@@ -403,6 +403,7 @@ class CatalogRepository(context: Context) {
         return MediaItem(
             imdbId = "al-\$id",
             anilistId = id.toString(),
+            malId = obj.optInt("idMal", 0).takeIf { it > 0 }?.toString(),
             mediaType = "anime",
             title = title,
             year = year,
@@ -458,7 +459,7 @@ class CatalogRepository(context: Context) {
         val gql = "query (\\$page: Int, \\$perPage: Int, \\$sort: [MediaSort], \\$genre: String, \\$search: String, \\$status: MediaStatus) { " +
             "Page(page: \\$page, perPage: \\$perPage) { " +
             "media(type: ANIME, isAdult: false, sort: \\$sort, genre: \\$genre, search: \\$search, status: \\$status) { " +
-            "id format title { english romaji native } seasonYear startDate { year } episodes duration genres averageScore " +
+            "id idMal format title { english romaji native } seasonYear startDate { year } episodes duration genres averageScore " +
             "description(asHtml: false) coverImage { extraLarge large } bannerImage studios(isMain: true) { nodes { name } } " +
             "nextAiringEpisode { episode } } } }"
 
@@ -508,7 +509,7 @@ class CatalogRepository(context: Context) {
         }
 
         val gql = "query (\\$id: Int) { Media(id: \\$id, type: ANIME) { " +
-            "id format title { english romaji native } seasonYear startDate { year } episodes duration genres averageScore " +
+            "id idMal format title { english romaji native } seasonYear startDate { year } episodes duration genres averageScore " +
             "description(asHtml: false) coverImage { extraLarge large } bannerImage studios(isMain: true) { nodes { name } } " +
             "nextAiringEpisode { episode } } }"
 
@@ -546,8 +547,11 @@ class CatalogRepository(context: Context) {
         return runCatching {
             val obj = JSONObject(rawJson)
             val mappings = obj.optJSONObject("mappings") ?: return null
-            val rawTmdb = mappings.opt("themoviedb_id")?.toString()?.trim() ?: return null
-            if (rawTmdb.isEmpty() || !rawTmdb.all { it.isDigit() }) return null
+            val rawTmdb = mappings.opt("themoviedb_id")?.toString()?.trim().orEmpty()
+            val validTmdb = if (rawTmdb.isNotEmpty() && rawTmdb.all { it.isDigit() }) rawTmdb else ""
+            val rawMal = mappings.opt("mal_id")?.toString()?.trim().orEmpty()
+            val validMal = if (rawMal.isNotEmpty() && rawMal.all { it.isDigit() }) rawMal else null
+            if (validTmdb.isEmpty() && validMal == null) return null
             val isMovie = mappings.optString("type").equals("MOVIE", ignoreCase = true)
             val epsMap = HashMap<Int, Pair<Int, Int>>()
             val epsObj = obj.optJSONObject("episodes")
@@ -565,9 +569,10 @@ class CatalogRepository(context: Context) {
                 }
             }
             AnimeTmdbMapping(
-                tmdbId = rawTmdb,
+                tmdbId = validTmdb,
                 mediaType = if (isMovie) "movie" else "tv",
-                episodes = epsMap
+                episodes = epsMap,
+                malId = validMal
             )
         }.getOrNull()
     }

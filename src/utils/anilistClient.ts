@@ -6,6 +6,7 @@ const CACHE_TTL_MS = 10 * 60 * 1000;
 
 interface AniListMedia {
   id: number;
+  idMal?: number | null;
   format?: string | null;
   title?: {
     english?: string | null;
@@ -83,6 +84,7 @@ function mapAniListMedia(item: AniListMedia, includeEpisodes = false): Movie {
   return {
     imdbId: `al-${item.id}`,
     anilistId: String(item.id),
+    malId: item.idMal && item.idMal > 0 ? String(item.idMal) : undefined,
     mediaType: 'anime',
     title,
     year: item.seasonYear || item.startDate?.year || null,
@@ -196,6 +198,7 @@ export async function fetchAnimeCatalogClient(
           status: $status
         ) {
           id
+          idMal
           format
           title {
             english
@@ -267,6 +270,7 @@ export async function fetchAnimeByIdClient(
     query ($id: Int) {
       Media(id: $id, type: ANIME) {
         id
+        idMal
         format
         title {
           english
@@ -313,6 +317,7 @@ export async function fetchAnimeByIdClient(
 
 export interface AnimeTmdbMapping {
   tmdbId: string;
+  malId?: string;
   mediaType: 'movie' | 'tv';
   episodes: Record<number, { season: number; episode: number }>;
 }
@@ -337,6 +342,7 @@ export async function fetchAnimeMappingClient(
     const json = (await res.json()) as {
       mappings?: {
         themoviedb_id?: string | number | null;
+        mal_id?: string | number | null;
         type?: string | null;
       } | null;
       episodes?: Record<
@@ -350,7 +356,11 @@ export async function fetchAnimeMappingClient(
 
     const rawTmdb = json?.mappings?.themoviedb_id;
     const tmdbId = rawTmdb ? String(rawTmdb).trim() : '';
-    if (!/^\d+$/.test(tmdbId)) return null;
+    const validTmdbId = /^\d+$/.test(tmdbId) ? tmdbId : '';
+    const rawMal = json?.mappings?.mal_id;
+    const malIdStr = rawMal ? String(rawMal).trim() : '';
+    const malId = /^\d+$/.test(malIdStr) ? malIdStr : undefined;
+    if (!validTmdbId && !malId) return null;
 
     const isMovie = String(json?.mappings?.type || '').toUpperCase() === 'MOVIE';
     const episodes: Record<number, { season: number; episode: number }> = {};
@@ -376,7 +386,8 @@ export async function fetchAnimeMappingClient(
     }
 
     const result: AnimeTmdbMapping = {
-      tmdbId,
+      tmdbId: validTmdbId,
+      malId,
       mediaType: isMovie ? 'movie' : 'tv',
       episodes,
     };

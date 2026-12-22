@@ -62,7 +62,12 @@ interface TvStreamSource {
 interface AnimeStreamSource {
   id: string;
   label: string;
-  getUrl: (anilistId: string, episode: number, opts?: VidriftBuildOpts) => string;
+  requiresMal?: boolean;
+  getUrl: (
+    ids: { anilistId: string; malId?: string },
+    episode: number,
+    opts?: VidriftBuildOpts
+  ) => string | null;
 }
 
 const VIDRIFT_ORIGIN = 'https://embed.vidrift.net';
@@ -252,8 +257,17 @@ const ANIME_STREAM_SOURCES: AnimeStreamSource[] = [
   {
     id: 'vidrift-anime',
     label: 'Server 1 · Vidrift',
-    getUrl: (anilistId, episode, opts) =>
+    getUrl: ({ anilistId }, episode, opts) =>
       buildVidriftUrl(`anilist/${encodeURIComponent(anilistId)}/${episode}`, opts),
+  },
+  {
+    id: 'zokoanime-anime',
+    label: 'Server 2 · ZokoAnime',
+    requiresMal: true,
+    getUrl: ({ malId }, episode, opts) =>
+      malId
+        ? `https://zokoanime.video/stream/mal/${encodeURIComponent(malId)}/${episode}/${opts?.dub ? 'dub' : 'sub'}?color=35d5bf`
+        : null,
   },
 ];
 
@@ -378,6 +392,7 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
           setEnrichedMovie((prev) => ({
             ...prev,
             anilistId: prev.anilistId || remote?.anilistId || alId,
+            malId: prev.malId || remote?.malId,
             title: remote?.title || prev.title,
             year: remote?.year ?? prev.year,
             runtime: prev.runtime || remote?.runtime,
@@ -583,15 +598,20 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
 
   const resolvedAnilistId =
     enrichedMovie.anilistId || enrichedMovie.imdbId.replace(/^al-/i, '');
+  const resolvedMalId = enrichedMovie.malId || animeTmdbMapping?.malId || undefined;
 
   const embedPoster = enrichedMovie.backdropUrl || enrichedMovie.posterUrl;
 
   const embedUrl: string | null = isAnime
-    ? activeAnimeSource.getUrl(resolvedAnilistId, episode, {
-        title: enrichedMovie.title,
-        poster: embedPoster,
-        dub: animeDub,
-      })
+    ? activeAnimeSource.getUrl(
+        { anilistId: resolvedAnilistId, malId: resolvedMalId },
+        episode,
+        {
+          title: enrichedMovie.title,
+          poster: embedPoster,
+          dub: animeDub,
+        }
+      )
     : isTv
       ? activeTvSource.getUrl(
           {
@@ -611,11 +631,15 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
         });
 
   const vidriftDownloadUrl: string | null = isAnime
-    ? ANIME_STREAM_SOURCES[0].getUrl(resolvedAnilistId, displayEpisode, {
-        title: enrichedMovie.title,
-        poster: embedPoster,
-        dub: animeDub,
-      })
+    ? ANIME_STREAM_SOURCES[0].getUrl(
+        { anilistId: resolvedAnilistId, malId: resolvedMalId },
+        displayEpisode,
+        {
+          title: enrichedMovie.title,
+          poster: embedPoster,
+          dub: animeDub,
+        }
+      )
     : isTv
       ? TV_STREAM_SOURCES[0].getUrl(
           {
@@ -1093,43 +1117,58 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
           ) : (
             <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center bg-[#0b0b0e]">
               <h2 className="font-display text-lg sm:text-xl font-semibold text-[var(--om-text)]">
-                {resolvingDetails
-                  ? `Resolving TMDB ID for ${isTv ? activeTvSource.label : activeMovieSource.label}...`
-                  : `TMDB ID required for ${isTv ? activeTvSource.label : activeMovieSource.label}`}
+                {isAnime
+                  ? resolvingDetails
+                    ? `Resolving MAL ID for ${activeAnimeSource.label}...`
+                    : `MAL ID required for ${activeAnimeSource.label}`
+                  : resolvingDetails
+                    ? `Resolving TMDB ID for ${isTv ? activeTvSource.label : activeMovieSource.label}...`
+                    : `TMDB ID required for ${isTv ? activeTvSource.label : activeMovieSource.label}`}
               </h2>
               <p className="mt-2 max-w-md text-xs sm:text-sm text-[var(--om-text-muted)]">
-                {resolvingDetails
-                  ? 'Looking up the matching TMDB identifier from web metadata.'
-                  : 'This title did not include a TMDB ID automatically. Switch to a backup server or enter the TMDB ID below.'}
+                {isAnime
+                  ? 'ZokoAnime uses MyAnimeList IDs to locate episodes. Switch back to Server 1 · Vidrift to stream using the AniList ID directly.'
+                  : resolvingDetails
+                    ? 'Looking up the matching TMDB identifier from web metadata.'
+                    : 'This title did not include a TMDB ID automatically. Switch to a backup server or enter the TMDB ID below.'}
               </p>
               {!resolvingDetails && (
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
                     onClick={() =>
-                      isTv
-                        ? setTvSourceId(fallbackTvSource.id)
-                        : setMovieSourceId(fallbackMovieSource.id)
+                      isAnime
+                        ? setAnimeSourceId(ANIME_STREAM_SOURCES[0].id)
+                        : isTv
+                          ? setTvSourceId(fallbackTvSource.id)
+                          : setMovieSourceId(fallbackMovieSource.id)
                     }
                     className="rounded-lg bg-[var(--om-accent)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--om-accent-hover)] transition-colors"
                   >
-                    Switch to {isTv ? fallbackTvSource.label : fallbackMovieSource.label}
+                    Switch to{' '}
+                    {isAnime
+                      ? ANIME_STREAM_SOURCES[0].label
+                      : isTv
+                        ? fallbackTvSource.label
+                        : fallbackMovieSource.label}
                   </button>
-                  <form onSubmit={handleApplyManualTmdb} className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={manualTmdbInput}
-                      onChange={(e) => setManualTmdbInput(e.target.value)}
-                      placeholder="Enter TMDB ID (e.g. 27205)"
-                      className="rounded-lg border border-[var(--om-border)] bg-[var(--om-surface)] px-3 py-2 min-h-[40px] text-base sm:text-xs text-[var(--om-text)] placeholder:text-[var(--om-text-dim)] focus:border-[var(--om-accent)] focus:outline-none"
-                    />
-                    <button
-                      type="submit"
-                      className="rounded-lg border border-[var(--om-border-strong)] bg-[var(--om-surface-alt)] px-3.5 py-2 min-h-[40px] text-xs font-medium text-[var(--om-text-secondary)] hover:text-[var(--om-text)] transition-colors"
-                    >
-                      Load
-                    </button>
-                  </form>
+                  {!isAnime && (
+                    <form onSubmit={handleApplyManualTmdb} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={manualTmdbInput}
+                        onChange={(e) => setManualTmdbInput(e.target.value)}
+                        placeholder="Enter TMDB ID (e.g. 27205)"
+                        className="rounded-lg border border-[var(--om-border)] bg-[var(--om-surface)] px-3 py-2 min-h-[40px] text-base sm:text-xs text-[var(--om-text)] placeholder:text-[var(--om-text-dim)] focus:border-[var(--om-accent)] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-lg border border-[var(--om-border-strong)] bg-[var(--om-surface-alt)] px-3.5 py-2 min-h-[40px] text-xs font-medium text-[var(--om-text-secondary)] hover:text-[var(--om-text)] transition-colors"
+                      >
+                        Load
+                      </button>
+                    </form>
+                  )}
                 </div>
               )}
             </div>
@@ -1190,7 +1229,14 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (isTv) {
+                  if (isAnime) {
+                    const idx = ANIME_STREAM_SOURCES.findIndex(
+                      (s) => s.id === activeAnimeSource.id
+                    );
+                    setAnimeSourceId(
+                      ANIME_STREAM_SOURCES[(idx + 1) % ANIME_STREAM_SOURCES.length].id
+                    );
+                  } else if (isTv) {
                     const idx = TV_STREAM_SOURCES.findIndex((s) => s.id === activeTvSource.id);
                     setTvSourceId(TV_STREAM_SOURCES[(idx + 1) % TV_STREAM_SOURCES.length].id);
                   } else {

@@ -36,6 +36,7 @@ data class MediaItem(
     val imdbId: String,
     val tmdbId: String? = null,
     val anilistId: String? = null,
+    val malId: String? = null,
     val mediaType: String = "movie", // "movie" | "tv" | "anime"
     val title: String,
     val year: Int? = null,
@@ -59,6 +60,7 @@ data class MediaItem(
         put("imdbId", imdbId)
         if (!tmdbId.isNullOrBlank()) put("tmdbId", tmdbId)
         if (!anilistId.isNullOrBlank()) put("anilistId", anilistId)
+        if (!malId.isNullOrBlank()) put("malId", malId)
         put("mediaType", mediaType)
         put("title", title)
         if (year != null) put("year", year)
@@ -107,6 +109,7 @@ data class MediaItem(
                 imdbId = obj.optString("imdbId"),
                 tmdbId = obj.optString("tmdbId").takeIf { it.isNotBlank() },
                 anilistId = obj.optString("anilistId").takeIf { it.isNotBlank() },
+                malId = obj.optString("malId").takeIf { it.isNotBlank() },
                 mediaType = obj.optString("mediaType", "movie").ifBlank { "movie" },
                 title = obj.optString("title", "Untitled"),
                 year = rawYear.takeIf { it > 0 },
@@ -147,7 +150,8 @@ data class MediaItem(
 data class AnimeTmdbMapping(
     val tmdbId: String,
     val mediaType: String,
-    val episodes: Map<Int, Pair<Int, Int>>
+    val episodes: Map<Int, Pair<Int, Int>>,
+    val malId: String? = null
 )
 
 data class DownloadRecord(

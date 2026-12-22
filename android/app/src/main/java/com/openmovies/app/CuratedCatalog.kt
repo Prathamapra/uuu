@@ -240,6 +240,7 @@ object CuratedCatalog {
         MediaItem(
             imdbId = "al-16498",
             anilistId = "16498",
+            malId = "16498",
             mediaType = "anime",
             title = "Attack on Titan",
             year = 2013,
@@ -258,6 +259,7 @@ object CuratedCatalog {
         MediaItem(
             imdbId = "al-21",
             anilistId = "21",
+            malId = "21",
             mediaType = "anime",
             title = "ONE PIECE",
             year = 1999,
@@ -276,6 +278,7 @@ object CuratedCatalog {
         MediaItem(
             imdbId = "al-113415",
             anilistId = "113415",
+            malId = "40748",
             mediaType = "anime",
             title = "JUJUTSU KAISEN",
             year = 2020,
@@ -294,6 +297,7 @@ object CuratedCatalog {
         MediaItem(
             imdbId = "al-101922",
             anilistId = "101922",
+            malId = "38000",
             mediaType = "anime",
             title = "Demon Slayer: Kimetsu no Yaiba",
             year = 2019,
@@ -312,6 +316,7 @@ object CuratedCatalog {
         MediaItem(
             imdbId = "al-154587",
             anilistId = "154587",
+            malId = "52991",
             mediaType = "anime",
             title = "Frieren: Beyond Journey's End",
             year = 2023,

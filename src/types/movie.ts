@@ -17,6 +17,7 @@ export interface Movie {
   imdbId: string;
   tmdbId?: string;
   anilistId?: string;
+  malId?: string;
   mediaType?: 'movie' | 'tv' | 'anime';
   title: string;
   year: number | null;

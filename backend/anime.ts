@@ -84,6 +84,7 @@ function mapAniListMedia(item: AniListMedia, includeEpisodes = false): WebMovieR
   return {
     imdbId: `al-${item.id}`,
     anilistId: String(item.id),
+    malId: item.idMal && item.idMal > 0 ? String(item.idMal) : undefined,
     mediaType: 'anime',
     title,
     year: item.seasonYear || item.startDate?.year || null,
@@ -184,6 +185,7 @@ export async function fetchAnimeCatalog(opts: {
           status: $status
         ) {
           id
+          idMal
           format
           status
           title {
@@ -250,6 +252,7 @@ export async function fetchAnimeById(anilistId: string): Promise<WebMovieResult 
     query ($id: Int) {
       Media(id: $id, type: ANIME) {
         id
+        idMal
         format
         status
         title {

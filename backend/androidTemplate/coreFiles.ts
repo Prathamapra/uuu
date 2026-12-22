@@ -53,6 +53,7 @@ data class MediaItem(
     val imdbId: String,
     val tmdbId: String? = null,
     val anilistId: String? = null,
+    val malId: String? = null,
     val mediaType: String = "movie", // "movie" | "tv" | "anime"
     val title: String,
     val year: Int? = null,
@@ -76,6 +77,7 @@ data class MediaItem(
         put("imdbId", imdbId)
         if (!tmdbId.isNullOrBlank()) put("tmdbId", tmdbId)
         if (!anilistId.isNullOrBlank()) put("anilistId", anilistId)
+        if (!malId.isNullOrBlank()) put("malId", malId)
         put("mediaType", mediaType)
         put("title", title)
         if (year != null) put("year", year)
@@ -124,6 +126,7 @@ data class MediaItem(
                 imdbId = obj.optString("imdbId"),
                 tmdbId = obj.optString("tmdbId").takeIf { it.isNotBlank() },
                 anilistId = obj.optString("anilistId").takeIf { it.isNotBlank() },
+                malId = obj.optString("malId").takeIf { it.isNotBlank() },
                 mediaType = obj.optString("mediaType", "movie").ifBlank { "movie" },
                 title = obj.optString("title", "Untitled"),
                 year = rawYear.takeIf { it > 0 },
@@ -164,7 +167,8 @@ data class MediaItem(
 data class AnimeTmdbMapping(
     val tmdbId: String,
     val mediaType: String,
-    val episodes: Map<Int, Pair<Int, Int>>
+    val episodes: Map<Int, Pair<Int, Int>>,
+    val malId: String? = null
 )
 
 data class DownloadRecord(
@@ -423,6 +427,7 @@ object CuratedCatalog {
         MediaItem(
             imdbId = "al-16498",
             anilistId = "16498",
+            malId = "16498",
             mediaType = "anime",
             title = "Attack on Titan",
             year = 2013,
@@ -441,6 +446,7 @@ object CuratedCatalog {
         MediaItem(
             imdbId = "al-21",
             anilistId = "21",
+            malId = "21",
             mediaType = "anime",
             title = "ONE PIECE",
             year = 1999,
@@ -459,6 +465,7 @@ object CuratedCatalog {
         MediaItem(
             imdbId = "al-113415",
             anilistId = "113415",
+            malId = "40748",
             mediaType = "anime",
             title = "JUJUTSU KAISEN",
             year = 2020,
@@ -477,6 +484,7 @@ object CuratedCatalog {
         MediaItem(
             imdbId = "al-101922",
             anilistId = "101922",
+            malId = "38000",
             mediaType = "anime",
             title = "Demon Slayer: Kimetsu no Yaiba",
             year = 2019,
@@ -495,6 +503,7 @@ object CuratedCatalog {
         MediaItem(
             imdbId = "al-154587",
             anilistId = "154587",
+            malId = "52991",
             mediaType = "anime",
             title = "Frieren: Beyond Journey's End",
             year = 2023,
@@ -804,7 +813,8 @@ object StreamSources {
     )
 
     val ANIME_SERVERS = listOf(
-        StreamServer("vidrift-anime", "Server 1 · Vidrift")
+        StreamServer("vidrift-anime", "Server 1 · Vidrift"),
+        StreamServer("zokoanime-anime", "Server 2 · ZokoAnime")
     )
 
     private val GENERIC_TITLE_REGEX = Regex("^IMDb (?:Feature|Series) \\\\(tt\\\\d+\\\\)$", RegexOption.IGNORE_CASE)
@@ -917,15 +927,32 @@ object StreamSources {
         }
     }
 
-    fun getAnimeEmbedUrl(item: MediaItem, episode: Int, dub: Boolean): String {
-        val alId = item.resolvedAnilistId()
-        val poster = item.backdropUrl ?: item.posterUrl
-        return buildVidriftUrl("anilist/\${Uri.encode(alId)}/\$episode", item.title, poster, dub)
+    fun getAnimeEmbedUrl(
+        serverId: String,
+        item: MediaItem,
+        episode: Int,
+        dub: Boolean,
+        malIdOverride: String? = null
+    ): String? {
+        return when (serverId) {
+            "zokoanime-anime" -> {
+                val malId = item.malId?.takeIf { it.isNotBlank() } ?: malIdOverride?.takeIf { it.isNotBlank() }
+                malId?.let {
+                    val audio = if (dub) "dub" else "sub"
+                    "https://zokoanime.video/stream/mal/\${Uri.encode(it)}/\$episode/\$audio?color=35d5bf"
+                }
+            }
+            else -> {
+                val alId = item.resolvedAnilistId()
+                val poster = item.backdropUrl ?: item.posterUrl
+                buildVidriftUrl("anilist/\${Uri.encode(alId)}/\$episode", item.title, poster, dub)
+            }
+        }
     }
 
     fun getVidriftDownloadUrl(item: MediaItem, season: Int, episode: Int, dub: Boolean): String? {
         return when (item.mediaType) {
-            "anime" -> getAnimeEmbedUrl(item, episode, dub)
+            "anime" -> getAnimeEmbedUrl("vidrift-anime", item, episode, dub)
             "tv" -> getTvEmbedUrl("vidrift-tv", item, season, episode)
             else -> getMovieEmbedUrl("vidrift-movie", item)
         }
@@ -938,7 +965,7 @@ object StreamSources {
         animeMapping: AnimeTmdbMapping?
     ): String? {
         if (item.mediaType == "anime") {
-            if (animeMapping != null) {
+            if (animeMapping != null && animeMapping.tmdbId.isNotBlank()) {
                 if (animeMapping.mediaType == "movie") {
                     return "https://streamrip.fun/movie/\${Uri.encode(animeMapping.tmdbId)}"
                 }

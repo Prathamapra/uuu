@@ -414,20 +414,25 @@ class PlayerActivity : AppCompatActivity() {
                 } else null
                 mapping to full
             }) { (mapping, full) ->
+                val hadNoMal = item.malId.isNullOrBlank() && (!mapping?.malId.isNullOrBlank() || !full?.malId.isNullOrBlank())
                 if (mapping != null) animeMapping = mapping
-                if (full != null) {
+                if (full != null || mapping?.malId != null) {
                     item = item.copy(
-                        title = full.title.ifBlank { item.title },
-                        synopsis = item.synopsis ?: full.synopsis,
-                        rating = item.rating ?: full.rating,
-                        posterUrl = item.posterUrl ?: full.posterUrl,
-                        backdropUrl = item.backdropUrl ?: full.backdropUrl,
-                        totalEpisodes = item.totalEpisodes ?: full.totalEpisodes,
-                        episodes = if (item.episodes.isNotEmpty()) item.episodes else full.episodes
+                        malId = item.malId ?: mapping?.malId ?: full?.malId,
+                        title = full?.title?.ifBlank { item.title } ?: item.title,
+                        synopsis = item.synopsis ?: full?.synopsis,
+                        rating = item.rating ?: full?.rating,
+                        posterUrl = item.posterUrl ?: full?.posterUrl,
+                        backdropUrl = item.backdropUrl ?: full?.backdropUrl,
+                        totalEpisodes = item.totalEpisodes ?: full?.totalEpisodes,
+                        episodes = if (item.episodes.isNotEmpty()) item.episodes else (full?.episodes ?: emptyList())
                     )
                     topTitleView.text = item.title
                     renderEpisodeControls()
                     renderDetails()
+                    if (hadNoMal && activeServerId == "zokoanime-anime" && currentEmbedUrl == null) {
+                        loadCurrentStream()
+                    }
                 }
             }
             return
@@ -571,7 +576,7 @@ class PlayerActivity : AppCompatActivity() {
         updateShieldCounter()
 
         val url = when (item.mediaType) {
-            "anime" -> StreamSources.getAnimeEmbedUrl(item, activeEpisode, animeDub)
+            "anime" -> StreamSources.getAnimeEmbedUrl(activeServerId, item, activeEpisode, animeDub, animeMapping?.malId)
             "tv" -> StreamSources.getTvEmbedUrl(activeServerId, item, activeSeason, activeEpisode)
             else -> StreamSources.getMovieEmbedUrl(activeServerId, item)
         }
@@ -629,15 +634,22 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
         playerPlaceholder.visibility = View.VISIBLE
         playerPlaceholder.removeAllViews()
 
+        val isAnimeMissingMal = item.mediaType == "anime"
         playerPlaceholder.addView(TextView(this).apply {
-            text = UiHelpers.formatHeading("TMDB ID needed for this server")
+            text = UiHelpers.formatHeading(
+                if (isAnimeMissingMal) "MAL ID needed for ZokoAnime" else "TMDB ID needed for this server"
+            )
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
             gravity = Gravity.CENTER
         })
         playerPlaceholder.addView(TextView(this).apply {
-            text = "Switch to Server 9 · MultiEmbed (uses IMDb ID directly) or enter a TMDB ID below."
+            text = if (isAnimeMissingMal) {
+                "Switch to Server 1 · Vidrift to stream this anime directly using its AniList ID."
+            } else {
+                "Switch to Server 9 · MultiEmbed (uses IMDb ID directly) or enter a TMDB ID below."
+            }
             setTextColor(Color.parseColor("#B4B4B8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             gravity = Gravity.CENTER
@@ -645,7 +657,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
         })
 
         val switchBtn = Button(this).apply {
-            text = "Switch to Server 9 · MultiEmbed"
+            text = if (isAnimeMissingMal) "Switch to Server 1 · Vidrift" else "Switch to Server 9 · MultiEmbed"
             isAllCaps = false
             setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -653,7 +665,11 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
             background = UiHelpers.roundedBg(UiHelpers.COLOR_ACCENT, UiHelpers.btnRadiusDp(), this@PlayerActivity)
             setPadding(UiHelpers.dp(this@PlayerActivity, 14), 0, UiHelpers.dp(this@PlayerActivity, 14), 0)
             setOnClickListener {
-                activeServerId = if (item.mediaType == "tv") "multiembed-tv" else "multiembed-movie"
+                activeServerId = when (item.mediaType) {
+                    "anime" -> "vidrift-anime"
+                    "tv" -> "multiembed-tv"
+                    else -> "multiembed-movie"
+                }
                 renderServerChips()
                 loadCurrentStream()
             }
@@ -666,7 +682,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
             setPadding(0, UiHelpers.dp(this@PlayerActivity, 10), 0, 0)
         }
         val tmdbInput = EditText(this).apply {
-            hint = "TMDB ID (e.g. 27205)"
+            hint = if (isAnimeMissingMal) "MAL ID (e.g. 16498)" else "TMDB ID (e.g. 27205)"
             setHintTextColor(Color.parseColor("#8A8A8E"))
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
@@ -686,9 +702,9 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
             background = UiHelpers.roundedBg("#18181B", UiHelpers.btnRadiusDp(), this@PlayerActivity, "#3F3F46")
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this@PlayerActivity, 36))
             setOnClickListener {
-                val tid = tmdbInput.text?.toString()?.filter { it.isDigit() }.orEmpty()
-                if (tid.isNotEmpty()) {
-                    item = item.copy(tmdbId = tid)
+                val entered = tmdbInput.text?.toString()?.filter { it.isDigit() }.orEmpty()
+                if (entered.isNotEmpty()) {
+                    item = if (isAnimeMissingMal) item.copy(malId = entered) else item.copy(tmdbId = entered)
                     renderDetails()
                     loadCurrentStream()
                 }
