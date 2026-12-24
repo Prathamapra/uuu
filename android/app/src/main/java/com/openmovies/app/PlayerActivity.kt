@@ -1103,7 +1103,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
         })
 
         val serverUrlInput = EditText(this).apply {
-            hint = "Open Movies Web URL (e.g. https://your-site.workers.dev)"
+            hint = "https://openmovies.thamapra.workers.dev"
             setText(userStore.getCastServerUrl())
             setHintTextColor(Color.parseColor(UiHelpers.COLOR_HINT))
             setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))

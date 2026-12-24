@@ -195,6 +195,7 @@ class UserStore(context: Context) {
         private const val KEY_CAST_SERVER_URL = "cast_server_url_v1"
         private const val KEY_CAST_PAIRED_CODE = "cast_paired_code_v1"
         private const val KEY_CAST_AUTO_SYNC = "cast_auto_sync_v1"
+        const val DEFAULT_CAST_SERVER_URL = "https://openmovies.thamapra.workers.dev"
     }
 
     fun getWatchlist(): List<MediaItem> =
@@ -245,12 +246,14 @@ class UserStore(context: Context) {
         prefs.edit().remove(KEY_POS_PREFIX + key).apply()
     }
 
-    fun getCastServerUrl(): String =
-        (prefs.getString(KEY_CAST_SERVER_URL, "") ?: "").trim().trimEnd('/')
+    fun getCastServerUrl(): String {
+        val saved = (prefs.getString(KEY_CAST_SERVER_URL, "") ?: "").trim().trimEnd('/')
+        return saved.ifBlank { DEFAULT_CAST_SERVER_URL }
+    }
 
     fun setCastServerUrl(url: String) {
         val cleaned = url.trim().trimEnd('/')
-        prefs.edit().putString(KEY_CAST_SERVER_URL, cleaned).apply()
+        prefs.edit().putString(KEY_CAST_SERVER_URL, cleaned.ifBlank { DEFAULT_CAST_SERVER_URL }).apply()
     }
 
     fun getPairedTvCode(): String? {

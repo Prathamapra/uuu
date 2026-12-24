@@ -1817,13 +1817,13 @@ class MainActivity : AppCompatActivity() {
             UiHelpers.markDotHeading(this, bold = true)
         }
         val subtitleView = TextView(this).apply {
-            text = "Pair this screen with your phone — enter your Open Movies web URL once to generate a 6-digit TV code."
+            text = "Pair this screen with your phone using the 6-digit TV code below (change the server URL only if you self-host)."
             setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT_MUTED))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             setPadding(0, UiHelpers.dp(this@MainActivity, 6), 0, UiHelpers.dp(this@MainActivity, 12))
         }
         val urlInput = EditText(this).apply {
-            hint = "https://your-openmovies-site.workers.dev"
+            hint = "https://openmovies.thamapra.workers.dev"
             setText(userStore.getCastServerUrl())
             setHintTextColor(Color.parseColor(UiHelpers.COLOR_HINT))
             setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
