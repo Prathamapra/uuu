@@ -1,20 +1,35 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Cast,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
   ExternalLink,
+  FastForward,
+  Maximize2,
   Monitor,
+  MousePointer2,
+  Play,
   Power,
+  Rewind,
   RotateCw,
   Smartphone,
+  Target,
   Tv,
+  Undo2,
+  Volume1,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { Movie } from '../types/movie';
 import {
+  CastRemoteCommand,
   formatTvCode,
   sendTvCastCommand,
   toCastMediaPayload,
@@ -191,6 +206,26 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
     }
   };
 
+  const handleRemote = async (
+    remoteCommand: CastRemoteCommand,
+    label: string,
+    remoteDelta?: number
+  ) => {
+    if (!pairedCode) return;
+    setError(null);
+    try {
+      await sendTvCastCommand(pairedCode, {
+        action: 'control',
+        remoteCommand,
+        remoteDelta,
+        controllerName: 'Web Player',
+      });
+      setStatusMsg(`Sent ${label} to TV.`);
+    } catch (err) {
+      setError((err as Error).message || 'Could not send remote command.');
+    }
+  };
+
   const handleStartWirelessMirror = async () => {
     setError(null);
     setStatusMsg(null);
@@ -360,8 +395,159 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
                 </div>
               </form>
             ) : (
-              <div className="space-y-3 border-t border-[var(--om-border)] pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-3.5 border-t border-[var(--om-border)] pt-3">
+                {/* Transport Row: -10s / Play-Pause / +10s */}
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleRemote('seek_back', '−10s', -10)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--om-border)] bg-[var(--om-surface)] py-3 text-xs font-semibold text-[var(--om-text)] hover:border-[var(--om-border-strong)] active:scale-95 transition-all"
+                  >
+                    <Rewind className="w-4 h-4" />
+                    −10s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemote('play_pause', 'Play / Pause')}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--om-accent)] py-3 text-xs font-bold text-white hover:bg-[var(--om-accent-hover)] active:scale-95 transition-all"
+                  >
+                    <Play className="w-4 h-4 fill-current" />
+                    Play / Pause
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemote('seek_forward', '+10s', 10)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--om-border)] bg-[var(--om-surface)] py-3 text-xs font-semibold text-[var(--om-text)] hover:border-[var(--om-border-strong)] active:scale-95 transition-all"
+                  >
+                    +10s
+                    <FastForward className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Audio / Screen / Cursor Row */}
+                <div className="grid grid-cols-5 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleRemote('mute', 'Mute')}
+                    title="Mute / Unmute TV"
+                    className="flex flex-col items-center justify-center gap-1 rounded-lg border border-[var(--om-border)] bg-[var(--om-surface)] py-2 text-[10px] font-medium text-[var(--om-text-secondary)] hover:text-[var(--om-text)] active:scale-95 transition-all"
+                  >
+                    <VolumeX className="w-4 h-4" />
+                    Mute
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemote('vol_down', 'Volume −')}
+                    title="Volume Down"
+                    className="flex flex-col items-center justify-center gap-1 rounded-lg border border-[var(--om-border)] bg-[var(--om-surface)] py-2 text-[10px] font-medium text-[var(--om-text-secondary)] hover:text-[var(--om-text)] active:scale-95 transition-all"
+                  >
+                    <Volume1 className="w-4 h-4" />
+                    Vol −
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemote('vol_up', 'Volume +')}
+                    title="Volume Up"
+                    className="flex flex-col items-center justify-center gap-1 rounded-lg border border-[var(--om-border)] bg-[var(--om-surface)] py-2 text-[10px] font-medium text-[var(--om-text-secondary)] hover:text-[var(--om-text)] active:scale-95 transition-all"
+                  >
+                    <Volume2 className="w-4 h-4" />
+                    Vol +
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemote('cursor_toggle', 'Cursor')}
+                    title="Toggle TV air-mouse cursor"
+                    className="flex flex-col items-center justify-center gap-1 rounded-lg border border-[var(--om-border)] bg-[var(--om-surface)] py-2 text-[10px] font-medium text-[var(--om-text-secondary)] hover:text-[var(--om-text)] active:scale-95 transition-all"
+                  >
+                    <MousePointer2 className="w-4 h-4" />
+                    Cursor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemote('fullscreen', 'Fullscreen')}
+                    title="Toggle TV fullscreen"
+                    className="flex flex-col items-center justify-center gap-1 rounded-lg border border-[var(--om-border)] bg-[var(--om-surface)] py-2 text-[10px] font-medium text-[var(--om-text-secondary)] hover:text-[var(--om-text)] active:scale-95 transition-all"
+                  >
+                    <Maximize2 className="w-4 h-4" />
+                    Full
+                  </button>
+                </div>
+
+                {/* Virtual D-Pad / Air-Mouse Remote */}
+                <div className="rounded-lg border border-[var(--om-border)] bg-[var(--om-surface)]/60 p-3 flex items-center justify-between gap-3">
+                  <div className="grid grid-cols-3 gap-1.5 w-[132px] shrink-0">
+                    <div />
+                    <button
+                      type="button"
+                      onClick={() => handleRemote('dpad_up', 'Up')}
+                      aria-label="Move cursor up"
+                      className="flex items-center justify-center rounded-lg border border-[var(--om-border)] bg-[var(--om-bg)] h-9 text-[var(--om-text)] hover:border-[var(--om-border-strong)] active:scale-95"
+                    >
+                      <ArrowUp className="w-4 h-4" />
+                    </button>
+                    <div />
+                    <button
+                      type="button"
+                      onClick={() => handleRemote('dpad_left', 'Left')}
+                      aria-label="Move cursor left"
+                      className="flex items-center justify-center rounded-lg border border-[var(--om-border)] bg-[var(--om-bg)] h-9 text-[var(--om-text)] hover:border-[var(--om-border-strong)] active:scale-95"
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemote('dpad_ok', 'Click / OK')}
+                      aria-label="Click OK on TV"
+                      className="flex items-center justify-center rounded-lg bg-[var(--om-text)] h-9 text-[11px] font-bold text-[var(--om-bg)] active:scale-95"
+                    >
+                      OK
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemote('dpad_right', 'Right')}
+                      aria-label="Move cursor right"
+                      className="flex items-center justify-center rounded-lg border border-[var(--om-border)] bg-[var(--om-bg)] h-9 text-[var(--om-text)] hover:border-[var(--om-border-strong)] active:scale-95"
+                    >
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                    <div />
+                    <button
+                      type="button"
+                      onClick={() => handleRemote('dpad_down', 'Down')}
+                      aria-label="Move cursor down"
+                      className="flex items-center justify-center rounded-lg border border-[var(--om-border)] bg-[var(--om-bg)] h-9 text-[var(--om-text)] hover:border-[var(--om-border-strong)] active:scale-95"
+                    >
+                      <ArrowDown className="w-4 h-4" />
+                    </button>
+                    <div />
+                  </div>
+                  <div className="flex-1 flex flex-col gap-2">
+                    <p className="text-[11px] text-[var(--om-text-muted)] leading-snug">
+                      Move the TV cursor and click inside any player, or use quick actions:
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleRemote('tap_center', 'Tap Center')}
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--om-border)] bg-[var(--om-bg)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--om-text-secondary)] hover:text-[var(--om-text)]"
+                      >
+                        <Target className="w-3 h-3" />
+                        Tap Center
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemote('back', 'Back')}
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--om-border)] bg-[var(--om-bg)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--om-text-secondary)] hover:text-[var(--om-text)]"
+                      >
+                        <Undo2 className="w-3 h-3" />
+                        Back
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Sync & Actions */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                   <button
                     type="button"
                     onClick={() => onToggleAutoSync(!autoSync)}

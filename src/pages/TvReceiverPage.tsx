@@ -44,9 +44,12 @@ export const TvReceiverPage: React.FC<TvReceiverPageProps> = ({ onExit }) => {
   const [hudVisible, setHudVisible] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [resolvedMalId, setResolvedMalId] = useState<string | undefined>(undefined);
+  const [remoteToast, setRemoteToast] = useState<string | null>(null);
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const hudTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const versionRef = useRef<number>(0);
   const codeRef = useRef<string | null>(null);
   const lastNonceRef = useRef<number>(0);
@@ -77,8 +80,105 @@ export const TvReceiverPage: React.FC<TvReceiverPageProps> = ({ onExit }) => {
       if (hudTimerRef.current) {
         window.clearTimeout(hudTimerRef.current);
       }
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
     };
   }, [startNewSession]);
+
+  const showRemoteToast = useCallback((text: string) => {
+    setRemoteToast(text);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setRemoteToast(null), 1600);
+  }, []);
+
+  const handleRemoteCommand = useCallback(
+    (cmd?: string, delta?: number) => {
+      if (!cmd) return;
+      const frame = iframeRef.current;
+      const sendPostMessage = (msg: unknown) => {
+        try {
+          frame?.contentWindow?.postMessage(msg, '*');
+        } catch {
+          // Cross-origin frame may ignore postMessage
+        }
+      };
+      const trySameOriginVideo = (fn: (v: HTMLVideoElement) => void): boolean => {
+        try {
+          const doc = frame?.contentDocument;
+          if (!doc) return false;
+          const vids = doc.querySelectorAll('video');
+          if (!vids.length) return false;
+          vids.forEach((v) => fn(v));
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      switch (cmd) {
+        case 'fullscreen':
+          if (document.fullscreenElement) {
+            document.exitFullscreen?.().catch(() => {});
+          } else {
+            stageRef.current?.requestFullscreen?.().catch(() => {});
+          }
+          showRemoteToast('Fullscreen');
+          break;
+        case 'back':
+          if (document.fullscreenElement) {
+            document.exitFullscreen?.().catch(() => {});
+          } else {
+            setHudVisible(true);
+          }
+          showRemoteToast('Back');
+          break;
+        case 'hud_toggle':
+          setHudVisible((v) => !v);
+          break;
+        case 'play_pause':
+        case 'play':
+        case 'pause':
+        case 'tap_center': {
+          const ok = trySameOriginVideo((v) => {
+            if (cmd === 'play') void v.play().catch(() => {});
+            else if (cmd === 'pause') v.pause();
+            else if (v.paused) void v.play().catch(() => {});
+            else v.pause();
+          });
+          if (!ok) {
+            sendPostMessage({ type: cmd, action: cmd, command: cmd === 'play_pause' ? 'toggle' : cmd });
+            sendPostMessage(JSON.stringify({ event: 'command', func: cmd === 'pause' ? 'pauseVideo' : 'playVideo' }));
+            frame?.focus();
+          }
+          showRemoteToast(ok ? 'Play / Pause' : 'Sent to player · Use Android TV app for full remote');
+          break;
+        }
+        case 'seek_back':
+        case 'seek_forward': {
+          const sec = delta ?? (cmd === 'seek_back' ? -10 : 10);
+          const ok = trySameOriginVideo((v) => {
+            v.currentTime = Math.max(0, Math.min(v.duration || 1e9, (v.currentTime || 0) + sec));
+          });
+          if (!ok) sendPostMessage({ type: 'seek', delta: sec });
+          showRemoteToast(sec < 0 ? `${sec}s` : `+${sec}s`);
+          break;
+        }
+        case 'mute': {
+          const ok = trySameOriginVideo((v) => {
+            v.muted = !v.muted;
+          });
+          if (!ok) sendPostMessage({ type: 'mute' });
+          showRemoteToast('Mute');
+          break;
+        }
+        default:
+          showRemoteToast('Use Android TV app for cursor & volume');
+          break;
+      }
+    },
+    [showRemoteToast]
+  );
 
   const pairUrl = useMemo(() => {
     if (!session?.code || typeof window === 'undefined') return '';
@@ -128,11 +228,13 @@ export const TvReceiverPage: React.FC<TvReceiverPageProps> = ({ onExit }) => {
         if (!res.unchanged && res.session) {
           const incoming = res.session;
           versionRef.current = incoming.version;
-          if (incoming.action === 'reload' && incoming.nonce !== lastNonceRef.current) {
+          if (incoming.nonce !== lastNonceRef.current) {
             lastNonceRef.current = incoming.nonce;
-            setReloadTick((t) => t + 1);
-          } else {
-            lastNonceRef.current = incoming.nonce;
+            if (incoming.action === 'reload') {
+              setReloadTick((t) => t + 1);
+            } else if (incoming.action === 'control') {
+              handleRemoteCommand(incoming.remoteCommand, incoming.remoteDelta);
+            }
           }
           setSession(incoming);
         }
@@ -140,17 +242,17 @@ export const TvReceiverPage: React.FC<TvReceiverPageProps> = ({ onExit }) => {
         // Keep trying silently on brief Wi-Fi blips
       } finally {
         if (!cancelled) {
-          timerId = window.setTimeout(poll, 1500);
+          timerId = window.setTimeout(poll, 1000);
         }
       }
     };
 
-    timerId = window.setTimeout(poll, 1500);
+    timerId = window.setTimeout(poll, 1000);
     return () => {
       cancelled = true;
       if (timerId) window.clearTimeout(timerId);
     };
-  }, [session?.code, startNewSession]);
+  }, [session?.code, startNewSession, handleRemoteCommand]);
 
   // Resolve MAL ID on TV if an anime was cast to ZokoAnime without malId
   useEffect(() => {
@@ -305,6 +407,7 @@ export const TvReceiverPage: React.FC<TvReceiverPageProps> = ({ onExit }) => {
         className="fixed inset-0 z-[80] bg-black overflow-hidden"
       >
         <iframe
+          ref={iframeRef}
           key={`${activeMedia.imdbId}-${session?.season || 1}-${session?.episode || 1}-${activeStream.serverId}-${session?.dub ? 'dub' : 'sub'}-${adShield ? 'sb' : 'raw'}-${reloadTick}`}
           src={activeStream.url}
           width="100%"
@@ -325,6 +428,12 @@ export const TvReceiverPage: React.FC<TvReceiverPageProps> = ({ onExit }) => {
           title={`TV Receiver — ${activeMedia.title}`}
           className="h-full w-full border-0"
         />
+
+        {remoteToast && (
+          <div className="pointer-events-none fixed bottom-8 left-1/2 -translate-x-1/2 z-20 rounded-lg border border-white/20 bg-black/85 px-4 py-2 font-mono text-xs text-white shadow-xl">
+            {remoteToast}
+          </div>
+        )}
 
         {/* Auto-hiding TV Control Bar */}
         <div

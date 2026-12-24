@@ -10,17 +10,60 @@ export interface CastMediaPayload {
   backdropUrl?: string;
 }
 
+export type CastRemoteCommand =
+  | 'play_pause'
+  | 'play'
+  | 'pause'
+  | 'seek_back'
+  | 'seek_forward'
+  | 'mute'
+  | 'vol_down'
+  | 'vol_up'
+  | 'fullscreen'
+  | 'cursor_toggle'
+  | 'dpad_up'
+  | 'dpad_down'
+  | 'dpad_left'
+  | 'dpad_right'
+  | 'dpad_ok'
+  | 'tap_center'
+  | 'back'
+  | 'hud_toggle';
+
+const ALLOWED_REMOTE_COMMANDS = new Set<string>([
+  'play_pause',
+  'play',
+  'pause',
+  'seek_back',
+  'seek_forward',
+  'mute',
+  'vol_down',
+  'vol_up',
+  'fullscreen',
+  'cursor_toggle',
+  'dpad_up',
+  'dpad_down',
+  'dpad_left',
+  'dpad_right',
+  'dpad_ok',
+  'tap_center',
+  'back',
+  'hud_toggle',
+]);
+
 export interface CastSession {
   code: string;
   version: number;
   connected: boolean;
   controllerName?: string;
-  action: 'idle' | 'pair' | 'load' | 'update' | 'reload' | 'disconnect';
+  action: 'idle' | 'pair' | 'load' | 'update' | 'reload' | 'control' | 'disconnect';
   media: CastMediaPayload | null;
   season: number;
   episode: number;
   serverId?: string;
   dub: boolean;
+  remoteCommand?: CastRemoteCommand;
+  remoteDelta?: number;
   nonce: number;
   updatedAt: number;
   expiresAt: number;
@@ -33,6 +76,8 @@ export interface CastCommandBody {
   episode?: unknown;
   serverId?: unknown;
   dub?: unknown;
+  remoteCommand?: unknown;
+  remoteDelta?: unknown;
   controllerName?: unknown;
   nonce?: unknown;
 }
@@ -280,6 +325,33 @@ export async function applyCastCommand(
       connected: true,
       controllerName,
       action: 'reload',
+      remoteCommand: undefined,
+      remoteDelta: undefined,
+      nonce: typeof body.nonce === 'number' ? body.nonce : Date.now(),
+      updatedAt: now,
+      expiresAt: now + SESSION_TTL_SECONDS,
+    };
+    await writeSession(db, next);
+    return { ok: true, session: next };
+  }
+
+  if (rawAction === 'control') {
+    const rawCmd = typeof body.remoteCommand === 'string' ? body.remoteCommand.trim().toLowerCase() : '';
+    if (!ALLOWED_REMOTE_COMMANDS.has(rawCmd)) {
+      return { ok: false, status: 400, error: 'Unsupported TV remote command.' };
+    }
+    const rawDelta =
+      typeof body.remoteDelta === 'number' && Number.isFinite(body.remoteDelta)
+        ? Math.max(-600, Math.min(600, Math.floor(body.remoteDelta)))
+        : undefined;
+    const next: CastSession = {
+      ...existing,
+      version: existing.version + 1,
+      connected: true,
+      controllerName,
+      action: 'control',
+      remoteCommand: rawCmd as CastRemoteCommand,
+      remoteDelta: rawDelta,
       nonce: typeof body.nonce === 'number' ? body.nonce : Date.now(),
       updatedAt: now,
       expiresAt: now + SESSION_TTL_SECONDS,

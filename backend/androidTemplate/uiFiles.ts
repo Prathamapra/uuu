@@ -2773,23 +2773,29 @@ function buildPlayerActivityKt(): string {
 
 import android.annotation.SuppressLint
 import android.app.Dialog
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.InputType
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -2850,6 +2856,8 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var playerProgress: ProgressBar
     private lateinit var topTitleView: TextView
     private lateinit var fullscreenBtn: Button
+    private lateinit var cursorBtn: Button
+    private lateinit var serverQuickBtn: Button
     private lateinit var castBtn: Button
     private lateinit var saveBtn: Button
     private lateinit var downloadBtn: Button
@@ -2857,6 +2865,24 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var episodeControlsContainer: LinearLayout
     private lateinit var detailsView: TextView
     private lateinit var shieldStatusView: TextView
+    private lateinit var tvHudOverlay: LinearLayout
+    private lateinit var tvHudPlayBtn: Button
+    private lateinit var tvHudCursorBtn: Button
+    private lateinit var tvHudEpBtn: Button
+    private lateinit var tvToastView: TextView
+    private lateinit var tvCursorView: View
+
+    private var cursorModeEnabled: Boolean = false
+    private var cursorX: Float = 0f
+    private var cursorY: Float = 0f
+    private var lastCursorMoveAt: Long = 0L
+    private var cursorAccelStep: Int = 0
+    private var tvHudVisible: Boolean = false
+    private val hudHandler = Handler(Looper.getMainLooper())
+    private val hideHudRunnable = Runnable { hideTvHud() }
+    private val hideToastRunnable = Runnable {
+        if (::tvToastView.isInitialized) tvToastView.visibility = View.GONE
+    }
 
     private var pairedCastCode: String? = null
     private var receiveCastCode: String? = null
@@ -2884,7 +2910,13 @@ class PlayerActivity : AppCompatActivity() {
                     }
                     if (action == "reload" && nonce != receiveCastNonce) {
                         receiveCastNonce = nonce
+                        showTvToast("Reloading stream...")
                         loadCurrentStream()
+                    } else if (action == "control" && nonce != receiveCastNonce) {
+                        receiveCastNonce = nonce
+                        val cmd = session.optString("remoteCommand")
+                        val delta = session.optInt("remoteDelta", 0)
+                        executeRemoteControl(cmd, delta)
                     } else {
                         receiveCastNonce = nonce
                         val nextMediaObj = session.optJSONObject("media")
@@ -2909,12 +2941,13 @@ class PlayerActivity : AppCompatActivity() {
                             renderServerChips()
                             renderEpisodeControls()
                             renderDetails()
+                            updateTvHudEpVisibility()
                             loadCurrentStream()
                         }
                     }
                 }
                 if (receiveCastCode != null) {
-                    castPollHandler.postDelayed(this, 1800L)
+                    castPollHandler.postDelayed(this, 900L)
                 }
             }
         }
@@ -3035,6 +3068,36 @@ class PlayerActivity : AppCompatActivity() {
             }
             setOnClickListener { toggleInlineFullscreen() }
         }
+        serverQuickBtn = Button(this).apply {
+            text = "Server"
+            isAllCaps = false
+            isFocusable = true
+            visibility = if (UiHelpers.isTvDevice(this@PlayerActivity)) View.VISIBLE else View.GONE
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+            textSize = 11.5f
+            background = UiHelpers.focusableBg(UiHelpers.COLOR_SURFACE, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_BORDER)
+            setPadding(UiHelpers.dp(this@PlayerActivity, 10), 0, UiHelpers.dp(this@PlayerActivity, 10), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this@PlayerActivity, 36)).apply {
+                setMargins(UiHelpers.dp(this@PlayerActivity, 6), 0, 0, 0)
+            }
+            setOnClickListener { showServerPickerDialog() }
+        }
+        cursorBtn = Button(this).apply {
+            text = "Cursor"
+            isAllCaps = false
+            isFocusable = true
+            visibility = if (UiHelpers.isTvDevice(this@PlayerActivity)) View.VISIBLE else View.GONE
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+            textSize = 11.5f
+            background = UiHelpers.focusableBg(UiHelpers.COLOR_SURFACE, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_BORDER)
+            setPadding(UiHelpers.dp(this@PlayerActivity, 10), 0, UiHelpers.dp(this@PlayerActivity, 10), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this@PlayerActivity, 36)).apply {
+                setMargins(UiHelpers.dp(this@PlayerActivity, 6), 0, 0, 0)
+            }
+            setOnClickListener { toggleCursorMode() }
+        }
         saveBtn = Button(this).apply {
             isAllCaps = false
             isFocusable = true
@@ -3079,6 +3142,8 @@ class PlayerActivity : AppCompatActivity() {
         }
         topBar.addView(backBtn)
         topBar.addView(topTitleView)
+        topBar.addView(serverQuickBtn)
+        topBar.addView(cursorBtn)
         topBar.addView(fullscreenBtn)
         topBar.addView(castBtn)
         topBar.addView(saveBtn)
@@ -3208,11 +3273,14 @@ class PlayerActivity : AppCompatActivity() {
         belowScroll.addView(belowCol)
         mainCol.addView(belowScroll)
         rootContainer.addView(mainCol)
+        buildTvOverlays()
         setContentView(rootContainer)
 
         setupBackHandler()
         updateCastButton()
         updateSaveButton()
+        updateCursorButton()
+        updateTvHudEpVisibility()
         renderServerChips()
         renderEpisodeControls()
         renderDetails()
@@ -3221,8 +3289,575 @@ class PlayerActivity : AppCompatActivity() {
         resolveMetadataOnDevice()
         if (receiveCastCode != null && receiveCastBaseUrl != null) {
             toggleInlineFullscreen(true)
-            castPollHandler.postDelayed(castReceiveRunnable, 1800L)
+            showTvHud()
+            castPollHandler.postDelayed(castReceiveRunnable, 900L)
+        } else if (UiHelpers.isTvDevice(this)) {
+            showTvToast("Press OK / Menu for controls · Hold Arrows in Cursor mode")
         }
+    }
+
+    private fun buildTvOverlays() {
+        tvToastView = TextView(this).apply {
+            visibility = View.GONE
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = UiHelpers.dp(this@PlayerActivity, 8).toFloat()
+                setColor(Color.parseColor("#DD0B0B0F"))
+                setStroke(UiHelpers.dp(this@PlayerActivity, 1), Color.parseColor("#55FFFFFF"))
+            }
+            setPadding(UiHelpers.dp(this@PlayerActivity, 14), UiHelpers.dp(this@PlayerActivity, 7), UiHelpers.dp(this@PlayerActivity, 14), UiHelpers.dp(this@PlayerActivity, 7))
+            elevation = UiHelpers.dp(this@PlayerActivity, 36).toFloat()
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                topMargin = UiHelpers.dp(this@PlayerActivity, 16)
+            }
+        }
+        rootContainer.addView(tvToastView)
+
+        tvHudOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = UiHelpers.dp(this@PlayerActivity, 12).toFloat()
+                setColor(Color.parseColor("#EA09090D"))
+                setStroke(UiHelpers.dp(this@PlayerActivity, 1), Color.parseColor("#44FFFFFF"))
+            }
+            setPadding(UiHelpers.dp(this@PlayerActivity, 10), UiHelpers.dp(this@PlayerActivity, 8), UiHelpers.dp(this@PlayerActivity, 10), UiHelpers.dp(this@PlayerActivity, 8))
+            elevation = UiHelpers.dp(this@PlayerActivity, 34).toFloat()
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                bottomMargin = UiHelpers.dp(this@PlayerActivity, 20)
+                leftMargin = UiHelpers.dp(this@PlayerActivity, 12)
+                rightMargin = UiHelpers.dp(this@PlayerActivity, 12)
+            }
+        }
+
+        fun makeHudBtn(label: String, isAccent: Boolean = false, onClick: () -> Unit): Button =
+            Button(this).apply {
+                text = label
+                isAllCaps = false
+                isFocusable = true
+                minWidth = 0
+                minimumWidth = 0
+                setTextColor(Color.WHITE)
+                setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+                textSize = 11.5f
+                background = if (isAccent) {
+                    UiHelpers.focusableBg(UiHelpers.COLOR_ACCENT, 8, this@PlayerActivity, UiHelpers.COLOR_ACCENT, 1, "#FFFFFF", 2)
+                } else {
+                    UiHelpers.focusableBg("#22222B", 8, this@PlayerActivity, "#44FFFFFF", 1, "#34D399", 2)
+                }
+                setPadding(UiHelpers.dp(this@PlayerActivity, 12), 0, UiHelpers.dp(this@PlayerActivity, 12), 0)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    UiHelpers.dp(this@PlayerActivity, 40)
+                ).apply {
+                    setMargins(UiHelpers.dp(this@PlayerActivity, 3), 0, UiHelpers.dp(this@PlayerActivity, 3), 0)
+                }
+                setOnClickListener {
+                    scheduleHudAutoHide()
+                    onClick()
+                }
+            }
+
+        val rewBtn = makeHudBtn("−10s") { seekRelativeSmart(-10) }
+        tvHudPlayBtn = makeHudBtn("▶ / ❚❚", isAccent = true) { togglePlayPauseSmart("toggle") }
+        val fwdBtn = makeHudBtn("+10s") { seekRelativeSmart(10) }
+        val muteBtn = makeHudBtn("Mute") { toggleMuteSmart() }
+        val srvBtn = makeHudBtn("Server") { hideTvHud(); showServerPickerDialog() }
+        tvHudEpBtn = makeHudBtn("Ep") { hideTvHud(); showEpisodePickerDialog() }
+        tvHudCursorBtn = makeHudBtn("Cursor") { toggleCursorMode() }
+        val reloadBtn = makeHudBtn("Reload") { showTvToast("Reloading..."); loadCurrentStream() }
+        val exitBtn = makeHudBtn("Exit") {
+            hideTvHud()
+            if (isInlineFullscreen && receiveCastCode == null) {
+                toggleInlineFullscreen(false)
+            } else {
+                finish()
+            }
+        }
+
+        val hudScrollRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        hudScrollRow.addView(rewBtn)
+        hudScrollRow.addView(tvHudPlayBtn)
+        hudScrollRow.addView(fwdBtn)
+        hudScrollRow.addView(muteBtn)
+        hudScrollRow.addView(srvBtn)
+        hudScrollRow.addView(tvHudEpBtn)
+        hudScrollRow.addView(tvHudCursorBtn)
+        hudScrollRow.addView(reloadBtn)
+        hudScrollRow.addView(exitBtn)
+        tvHudOverlay.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(hudScrollRow)
+        })
+        rootContainer.addView(tvHudOverlay)
+
+        val cursorSize = UiHelpers.dp(this, 22)
+        tvCursorView = View(this).apply {
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            elevation = UiHelpers.dp(this@PlayerActivity, 50).toFloat()
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#E6FFFFFF"))
+                setStroke(UiHelpers.dp(this@PlayerActivity, 2), Color.parseColor("#10B981"))
+            }
+            layoutParams = FrameLayout.LayoutParams(cursorSize, cursorSize, Gravity.TOP or Gravity.START)
+        }
+        rootContainer.addView(tvCursorView)
+    }
+
+    private fun updateTvHudEpVisibility() {
+        if (!::tvHudEpBtn.isInitialized) return
+        tvHudEpBtn.visibility = if (item.mediaType == "tv" || item.mediaType == "anime") View.VISIBLE else View.GONE
+    }
+
+    private fun showTvToast(msg: String) {
+        if (!::tvToastView.isInitialized) return
+        tvToastView.text = msg
+        tvToastView.visibility = View.VISIBLE
+        tvToastView.bringToFront()
+        hudHandler.removeCallbacks(hideToastRunnable)
+        hudHandler.postDelayed(hideToastRunnable, 1900L)
+    }
+
+    private fun scheduleHudAutoHide() {
+        hudHandler.removeCallbacks(hideHudRunnable)
+        hudHandler.postDelayed(hideHudRunnable, 6000L)
+    }
+
+    private fun showTvHud() {
+        if (!::tvHudOverlay.isInitialized) return
+        tvHudVisible = true
+        updateTvHudEpVisibility()
+        tvHudOverlay.visibility = View.VISIBLE
+        tvHudOverlay.bringToFront()
+        tvHudPlayBtn.post { tvHudPlayBtn.requestFocus() }
+        scheduleHudAutoHide()
+    }
+
+    private fun hideTvHud() {
+        if (!::tvHudOverlay.isInitialized) return
+        tvHudVisible = false
+        hudHandler.removeCallbacks(hideHudRunnable)
+        tvHudOverlay.visibility = View.GONE
+        if (!webViewCrashed) webView.requestFocus()
+    }
+
+    private fun toggleTvHud() {
+        if (tvHudVisible) hideTvHud() else showTvHud()
+    }
+
+    private fun updateCursorButton() {
+        if (::cursorBtn.isInitialized) {
+            if (cursorModeEnabled) {
+                cursorBtn.text = "Cursor ON"
+                cursorBtn.setTextColor(Color.parseColor("#34D399"))
+                cursorBtn.background = UiHelpers.focusableBg(UiHelpers.COLOR_SURFACE_ALT, UiHelpers.btnRadiusDp(), this, "#10B981", 1, "#34D399", 2)
+            } else {
+                cursorBtn.text = "Cursor"
+                cursorBtn.setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+                cursorBtn.background = UiHelpers.focusableBg(UiHelpers.COLOR_SURFACE, UiHelpers.btnRadiusDp(), this, UiHelpers.COLOR_BORDER)
+            }
+        }
+        if (::tvHudCursorBtn.isInitialized) {
+            tvHudCursorBtn.text = if (cursorModeEnabled) "Cursor ON" else "Cursor"
+            tvHudCursorBtn.setTextColor(if (cursorModeEnabled) Color.parseColor("#34D399") else Color.WHITE)
+        }
+    }
+
+    private fun toggleCursorMode(forceState: Boolean? = null) {
+        val next = forceState ?: !cursorModeEnabled
+        cursorModeEnabled = next
+        if (next) {
+            hideTvHud()
+            if (cursorX <= 0f || cursorY <= 0f) {
+                cursorX = (rootContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) / 2f
+                cursorY = (rootContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels) / 2f
+            }
+            applyCursorPosition()
+            tvCursorView.visibility = View.VISIBLE
+            tvCursorView.bringToFront()
+            showTvToast("Cursor ON · Arrows Move · OK Click · Back Off")
+        } else {
+            tvCursorView.visibility = View.GONE
+            showTvToast("Cursor OFF")
+        }
+        updateCursorButton()
+    }
+
+    private fun applyCursorPosition() {
+        if (!::tvCursorView.isInitialized) return
+        val w = (rootContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat()
+        val h = (rootContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels).toFloat()
+        val half = UiHelpers.dp(this, 11).toFloat()
+        cursorX = cursorX.coerceIn(half, (w - half).coerceAtLeast(half))
+        cursorY = cursorY.coerceIn(half, (h - half).coerceAtLeast(half))
+        tvCursorView.translationX = cursorX - half
+        tvCursorView.translationY = cursorY - half
+    }
+
+    private fun moveCursor(dirX: Int, dirY: Int, stepBoost: Boolean = false) {
+        if (!cursorModeEnabled) toggleCursorMode(true)
+        val now = SystemClock.uptimeMillis()
+        if (!stepBoost && now - lastCursorMoveAt < 260L) {
+            cursorAccelStep = (cursorAccelStep + 1).coerceAtMost(8)
+        } else if (!stepBoost) {
+            cursorAccelStep = 0
+        }
+        lastCursorMoveAt = now
+        val dpStep = if (stepBoost) 38 else (18 + cursorAccelStep * 5)
+        val pxStep = UiHelpers.dp(this, dpStep).toFloat()
+        cursorX += dirX * pxStep
+        cursorY += dirY * pxStep
+        applyCursorPosition()
+        tvCursorView.bringToFront()
+    }
+
+    private fun dispatchTapAtRoot(rootX: Float, rootY: Float) {
+        if (webViewCrashed) return
+        val targetView: View = fullscreenContainer ?: webView
+        val rootLoc = IntArray(2)
+        val targetLoc = IntArray(2)
+        rootContainer.getLocationOnScreen(rootLoc)
+        targetView.getLocationOnScreen(targetLoc)
+        val localX = (rootX + rootLoc[0] - targetLoc[0]).coerceIn(1f, (targetView.width - 1).coerceAtLeast(1).toFloat())
+        val localY = (rootY + rootLoc[1] - targetLoc[1]).coerceIn(1f, (targetView.height - 1).coerceAtLeast(1).toFloat())
+
+        val downTime = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, localX, localY, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        targetView.dispatchTouchEvent(down)
+        down.recycle()
+        hudHandler.postDelayed({
+            val up = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, localX, localY, 0).apply {
+                source = InputDevice.SOURCE_TOUCHSCREEN
+            }
+            targetView.dispatchTouchEvent(up)
+            up.recycle()
+        }, 45L)
+    }
+
+    private fun dispatchWebKey(keyCode: Int) {
+        if (webViewCrashed) return
+        val now = SystemClock.uptimeMillis()
+        webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+        webView.dispatchKeyEvent(KeyEvent(now, now + 20L, KeyEvent.ACTION_UP, keyCode, 0))
+    }
+
+    private fun clickAtCursor() {
+        val w = (rootContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat()
+        val h = (rootContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels).toFloat()
+        if (cursorX <= 0f || cursorY <= 0f) {
+            cursorX = w / 2f
+            cursorY = h / 2f
+            applyCursorPosition()
+        }
+        dispatchTapAtRoot(cursorX, cursorY)
+        showTvToast("Clicked")
+    }
+
+    private fun tapWebCenter() {
+        val w = (rootContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat()
+        val h = (rootContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels).toFloat()
+        dispatchTapAtRoot(w / 2f, h / 2f)
+    }
+
+    private fun togglePlayPauseSmart(preferMode: String = "toggle") {
+        if (webViewCrashed) return
+        val jsAction = when (preferMode) {
+            "play" -> "v.play().catch(function(){});"
+            "pause" -> "v.pause();"
+            else -> "if(v.paused){v.play().catch(function(){});}else{v.pause();}"
+        }
+        val script = "(function(){var hit=0;function walk(d){if(!d)return;d.querySelectorAll('video').forEach(function(v){hit++;try{\$jsAction}catch(e){}});d.querySelectorAll('iframe').forEach(function(f){try{walk(f.contentDocument);}catch(e){}});}walk(document);return hit>0?'HANDLED':'NONE';})();"
+        webView.evaluateJavascript(script) { res ->
+            if (res == null || !res.contains("HANDLED")) {
+                tapWebCenter()
+            }
+            showTvToast(if (preferMode == "pause") "Pause" else if (preferMode == "play") "Play" else "Play / Pause")
+        }
+    }
+
+    private fun seekRelativeSmart(deltaSec: Int) {
+        if (webViewCrashed) return
+        val label = if (deltaSec < 0) "\${deltaSec}s" else "+\${deltaSec}s"
+        val script = "(function(){var hit=0;function walk(d){if(!d)return;d.querySelectorAll('video').forEach(function(v){hit++;try{v.currentTime=Math.max(0,Math.min((v.duration||1e9),(v.currentTime||0)+(\$deltaSec)));}catch(e){}});d.querySelectorAll('iframe').forEach(function(f){try{walk(f.contentDocument);}catch(e){}});}walk(document);return hit>0?'HANDLED':'NONE';})();"
+        webView.evaluateJavascript(script) { res ->
+            if (res == null || !res.contains("HANDLED")) {
+                dispatchWebKey(if (deltaSec < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT)
+            }
+            showTvToast(label)
+        }
+    }
+
+    private fun toggleMuteSmart() {
+        if (webViewCrashed) return
+        val script = "(function(){var hit=0;function walk(d){if(!d)return;d.querySelectorAll('video').forEach(function(v){hit++;try{v.muted=!v.muted;}catch(e){}});d.querySelectorAll('iframe').forEach(function(f){try{walk(f.contentDocument);}catch(e){}});}walk(document);return hit>0?'HANDLED':'NONE';})();"
+        webView.evaluateJavascript(script) { res ->
+            if (res == null || !res.contains("HANDLED")) {
+                val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                runCatching {
+                    am?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
+                }
+            }
+            showTvToast("Mute toggled")
+        }
+    }
+
+    private fun adjustVolume(direction: Int) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        runCatching {
+            am?.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+        }
+    }
+
+    private fun executeRemoteControl(cmd: String, delta: Int = 0) {
+        when (cmd) {
+            "play_pause" -> togglePlayPauseSmart("toggle")
+            "play" -> togglePlayPauseSmart("play")
+            "pause" -> togglePlayPauseSmart("pause")
+            "seek_back" -> seekRelativeSmart(if (delta < 0) delta else -10)
+            "seek_forward" -> seekRelativeSmart(if (delta > 0) delta else 10)
+            "mute" -> toggleMuteSmart()
+            "vol_up" -> adjustVolume(AudioManager.ADJUST_RAISE)
+            "vol_down" -> adjustVolume(AudioManager.ADJUST_LOWER)
+            "fullscreen" -> toggleInlineFullscreen()
+            "cursor_toggle" -> toggleCursorMode()
+            "dpad_up" -> moveCursor(0, -1, stepBoost = true)
+            "dpad_down" -> moveCursor(0, 1, stepBoost = true)
+            "dpad_left" -> moveCursor(-1, 0, stepBoost = true)
+            "dpad_right" -> moveCursor(1, 0, stepBoost = true)
+            "dpad_ok" -> if (cursorModeEnabled) clickAtCursor() else { tapWebCenter(); showTvToast("OK / Play-Pause") }
+            "tap_center" -> { tapWebCenter(); showTvToast("Tapped Center") }
+            "hud_toggle" -> toggleTvHud()
+            "back" -> {
+                when {
+                    cursorModeEnabled -> toggleCursorMode(false)
+                    tvHudVisible -> hideTvHud()
+                    fullscreenContainer != null && !webViewCrashed -> webView.webChromeClient?.onHideCustomView()
+                    isInlineFullscreen && receiveCastCode == null -> toggleInlineFullscreen(false)
+                    else -> finish()
+                }
+            }
+        }
+    }
+
+    private fun showServerPickerDialog() {
+        val dialog = Dialog(this)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiHelpers.roundedBg(UiHelpers.COLOR_SURFACE, 12, this@PlayerActivity, UiHelpers.COLOR_BORDER_STRONG)
+            setPadding(UiHelpers.dp(this@PlayerActivity, 18), UiHelpers.dp(this@PlayerActivity, 16), UiHelpers.dp(this@PlayerActivity, 18), UiHelpers.dp(this@PlayerActivity, 16))
+            layoutParams = ViewGroup.LayoutParams(UiHelpers.dp(this@PlayerActivity, 360), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        panel.addView(TextView(this).apply {
+            text = UiHelpers.formatHeading("Select Stream Server")
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            UiHelpers.markDotHeading(this, bold = true)
+            setPadding(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 10))
+        })
+        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val servers = when (item.mediaType) {
+            "anime" -> StreamSources.ANIME_SERVERS
+            "tv" -> StreamSources.TV_SERVERS
+            else -> StreamSources.MOVIE_SERVERS
+        }
+        var initialFocus: View? = null
+        servers.forEach { srv ->
+            val active = srv.id == activeServerId
+            val row = Button(this).apply {
+                text = if (active) "✓  \${srv.label}" else srv.label
+                isAllCaps = false
+                isFocusable = true
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setTextColor(if (active) Color.parseColor("#34D399") else Color.parseColor(UiHelpers.COLOR_TEXT))
+                setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+                textSize = 13.5f
+                background = UiHelpers.focusableBg(
+                    if (active) UiHelpers.COLOR_SURFACE_ALT else UiHelpers.COLOR_BG,
+                    8,
+                    this@PlayerActivity,
+                    if (active) "#10B981" else UiHelpers.COLOR_BORDER,
+                    1,
+                    "#FFFFFF",
+                    2
+                )
+                setPadding(UiHelpers.dp(this@PlayerActivity, 14), 0, UiHelpers.dp(this@PlayerActivity, 14), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@PlayerActivity, 44)).apply {
+                    setMargins(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 6))
+                }
+                setOnClickListener {
+                    activeServerId = srv.id
+                    renderServerChips()
+                    loadCurrentStream()
+                    showTvToast("Server: \${srv.label}")
+                    dialog.dismiss()
+                }
+            }
+            if (active) initialFocus = row
+            listCol.addView(row)
+        }
+        if (item.mediaType == "anime") {
+            listCol.addView(Button(this).apply {
+                text = if (animeDub) "Audio: DUB  (switch to SUB)" else "Audio: SUB  (switch to DUB)"
+                isAllCaps = false
+                isFocusable = true
+                setTextColor(Color.WHITE)
+                setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+                textSize = 13f
+                background = UiHelpers.focusableBg(UiHelpers.COLOR_ACCENT, 8, this@PlayerActivity, UiHelpers.COLOR_ACCENT, 1, "#FFFFFF", 2)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@PlayerActivity, 44)).apply {
+                    setMargins(0, UiHelpers.dp(this@PlayerActivity, 6), 0, 0)
+                }
+                setOnClickListener {
+                    animeDub = !animeDub
+                    renderServerChips()
+                    loadCurrentStream()
+                    showTvToast(if (animeDub) "Audio: DUB" else "Audio: SUB")
+                    dialog.dismiss()
+                }
+            })
+        }
+        panel.addView(ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@PlayerActivity, 320))
+            addView(listCol)
+        })
+        dialog.setContentView(panel)
+        dialog.show()
+        initialFocus?.post { initialFocus?.requestFocus() }
+    }
+
+    private fun showEpisodePickerDialog() {
+        if (item.mediaType != "tv" && item.mediaType != "anime") return
+        val dialog = Dialog(this)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiHelpers.roundedBg(UiHelpers.COLOR_SURFACE, 12, this@PlayerActivity, UiHelpers.COLOR_BORDER_STRONG)
+            setPadding(UiHelpers.dp(this@PlayerActivity, 18), UiHelpers.dp(this@PlayerActivity, 16), UiHelpers.dp(this@PlayerActivity, 18), UiHelpers.dp(this@PlayerActivity, 16))
+            layoutParams = ViewGroup.LayoutParams(UiHelpers.dp(this@PlayerActivity, 360), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        panel.addView(TextView(this).apply {
+            text = UiHelpers.formatHeading(if (item.mediaType == "tv") "Season \$activeSeason · Episodes" else "Episodes")
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            UiHelpers.markDotHeading(this, bold = true)
+            setPadding(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 10))
+        })
+
+        val stepRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 10))
+        }
+        stepRow.addView(Button(this).apply {
+            text = "‹ Prev Ep"
+            isAllCaps = false
+            isFocusable = true
+            setTextColor(Color.WHITE)
+            background = UiHelpers.focusableBg(UiHelpers.COLOR_BG, 8, this@PlayerActivity, UiHelpers.COLOR_BORDER_STRONG, 1, "#34D399", 2)
+            layoutParams = LinearLayout.LayoutParams(0, UiHelpers.dp(this@PlayerActivity, 42), 1f).apply {
+                setMargins(0, 0, UiHelpers.dp(this@PlayerActivity, 6), 0)
+            }
+            setOnClickListener {
+                if (activeEpisode > 1) {
+                    activeEpisode -= 1
+                    renderEpisodeControls()
+                    loadCurrentStream()
+                    showTvToast("Episode \$activeEpisode")
+                    dialog.dismiss()
+                }
+            }
+        })
+        stepRow.addView(Button(this).apply {
+            text = "Next Ep ›"
+            isAllCaps = false
+            isFocusable = true
+            setTextColor(Color.WHITE)
+            background = UiHelpers.focusableBg(UiHelpers.COLOR_ACCENT, 8, this@PlayerActivity, UiHelpers.COLOR_ACCENT, 1, "#FFFFFF", 2)
+            layoutParams = LinearLayout.LayoutParams(0, UiHelpers.dp(this@PlayerActivity, 42), 1f)
+            setOnClickListener {
+                activeEpisode += 1
+                renderEpisodeControls()
+                loadCurrentStream()
+                showTvToast("Episode \$activeEpisode")
+                dialog.dismiss()
+            }
+        })
+        panel.addView(stepRow)
+
+        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val eps = if (item.mediaType == "anime") {
+            val total = (item.totalEpisodes ?: item.episodes.size).coerceAtLeast(12).coerceAtMost(200)
+            (1..total).map { EpisodeInfo(1, it, "Episode \$it") }
+        } else {
+            item.episodes.filter { it.season == activeSeason }.ifEmpty {
+                (1..20).map { EpisodeInfo(activeSeason, it, "Episode \$it") }
+            }
+        }
+        var activeBtn: View? = null
+        eps.forEach { ep ->
+            val isAct = ep.episode == activeEpisode
+            val b = Button(this).apply {
+                text = if (isAct) "✓  E\${ep.episode} · \${ep.title}" else "E\${ep.episode} · \${ep.title}"
+                isAllCaps = false
+                isFocusable = true
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(if (isAct) Color.parseColor("#34D399") else Color.parseColor(UiHelpers.COLOR_TEXT))
+                textSize = 13f
+                background = UiHelpers.focusableBg(
+                    if (isAct) UiHelpers.COLOR_SURFACE_ALT else UiHelpers.COLOR_BG,
+                    8,
+                    this@PlayerActivity,
+                    if (isAct) "#10B981" else UiHelpers.COLOR_BORDER,
+                    1,
+                    "#FFFFFF",
+                    2
+                )
+                setPadding(UiHelpers.dp(this@PlayerActivity, 12), 0, UiHelpers.dp(this@PlayerActivity, 12), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@PlayerActivity, 42)).apply {
+                    setMargins(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 5))
+                }
+                setOnClickListener {
+                    activeEpisode = ep.episode
+                    renderEpisodeControls()
+                    loadCurrentStream()
+                    showTvToast("Episode \${ep.episode}")
+                    dialog.dismiss()
+                }
+            }
+            if (isAct) activeBtn = b
+            listCol.addView(b)
+        }
+        panel.addView(ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@PlayerActivity, 270))
+            addView(listCol)
+        })
+        dialog.setContentView(panel)
+        dialog.show()
+        activeBtn?.post { activeBtn?.requestFocus() }
     }
 
     private fun updateCastButton() {
@@ -3963,9 +4598,118 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
         pairingSection.addView(statusMsg)
 
         if (pairedCastCode != null) {
+            val remoteBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, UiHelpers.dp(this@PlayerActivity, 10), 0, 0)
+            }
+            fun sendRemote(cmd: String, label: String, delta: Int = 0) {
+                val code = pairedCastCode ?: return
+                val base = userStore.getCastServerUrl().takeIf { it.isNotBlank() } ?: return
+                val payload = JSONObject().apply {
+                    put("action", "control")
+                    put("remoteCommand", cmd)
+                    if (delta != 0) put("remoteDelta", delta)
+                    put("controllerName", "Android Phone")
+                    put("nonce", System.currentTimeMillis())
+                }
+                statusMsg.text = "Sent \$label to TV"
+                repo.runAsync({ repo.sendCastCommand(base, code, payload) }) { (ok, err) ->
+                    if (!ok && err != null) statusMsg.text = err
+                }
+            }
+            fun rBtn(label: String, weight: Float = 1f, accent: Boolean = false, onClick: () -> Unit): Button =
+                Button(this).apply {
+                    text = label
+                    isAllCaps = false
+                    minWidth = 0
+                    minimumWidth = 0
+                    setTextColor(if (accent) Color.WHITE else Color.parseColor(UiHelpers.COLOR_TEXT))
+                    setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+                    textSize = 11.5f
+                    background = if (accent) {
+                        UiHelpers.focusableBg(UiHelpers.COLOR_ACCENT, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_ACCENT, 1, "#FFFFFF", 2)
+                    } else {
+                        UiHelpers.focusableBg(UiHelpers.COLOR_SURFACE, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_BORDER)
+                    }
+                    setPadding(UiHelpers.dp(this@PlayerActivity, 4), 0, UiHelpers.dp(this@PlayerActivity, 4), 0)
+                    layoutParams = LinearLayout.LayoutParams(0, UiHelpers.dp(this@PlayerActivity, 40), weight).apply {
+                        setMargins(UiHelpers.dp(this@PlayerActivity, 3), 0, UiHelpers.dp(this@PlayerActivity, 3), 0)
+                    }
+                    setOnClickListener { onClick() }
+                }
+
+            val transportRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 6))
+            }
+            transportRow.addView(rBtn("−10s") { sendRemote("seek_back", "−10s", -10) })
+            transportRow.addView(rBtn("▶ / ❚❚", 1.5f, accent = true) { sendRemote("play_pause", "Play / Pause") })
+            transportRow.addView(rBtn("+10s") { sendRemote("seek_forward", "+10s", 10) })
+            remoteBox.addView(transportRow)
+
+            val audioRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 6))
+            }
+            audioRow.addView(rBtn("Mute") { sendRemote("mute", "Mute") })
+            audioRow.addView(rBtn("Vol−") { sendRemote("vol_down", "Volume −") })
+            audioRow.addView(rBtn("Vol+") { sendRemote("vol_up", "Volume +") })
+            audioRow.addView(rBtn("Cursor") { sendRemote("cursor_toggle", "Cursor") })
+            audioRow.addView(rBtn("Full") { sendRemote("fullscreen", "Fullscreen") })
+            remoteBox.addView(audioRow)
+
+            val dpadRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 6))
+            }
+            dpadRow.addView(rBtn("◄") { sendRemote("dpad_left", "Left") })
+            dpadRow.addView(rBtn("▲") { sendRemote("dpad_up", "Up") })
+            dpadRow.addView(rBtn("OK", 1.2f, accent = false) { sendRemote("dpad_ok", "OK") })
+            dpadRow.addView(rBtn("▼") { sendRemote("dpad_down", "Down") })
+            dpadRow.addView(rBtn("►") { sendRemote("dpad_right", "Right") })
+            remoteBox.addView(dpadRow)
+
+            val utilRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 6))
+            }
+            utilRow.addView(rBtn("Tap Ctr") { sendRemote("tap_center", "Tap Center") })
+            utilRow.addView(rBtn("Server") { sheet.dismiss(); showServerPickerDialog() })
+            utilRow.addView(rBtn("Back") { sendRemote("back", "Back") })
+            remoteBox.addView(utilRow)
+
+            if (item.mediaType == "tv" || item.mediaType == "anime") {
+                val epCtrlRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 6))
+                }
+                epCtrlRow.addView(rBtn("‹ Prev Ep") {
+                    if (activeEpisode > 1) {
+                        activeEpisode -= 1
+                        renderEpisodeControls()
+                        loadCurrentStream()
+                        statusMsg.text = "Switched TV to Episode \$activeEpisode"
+                    }
+                })
+                epCtrlRow.addView(rBtn("Next Ep ›") {
+                    activeEpisode += 1
+                    renderEpisodeControls()
+                    loadCurrentStream()
+                    statusMsg.text = "Switched TV to Episode \$activeEpisode"
+                })
+                if (item.mediaType == "anime") {
+                    epCtrlRow.addView(rBtn(if (animeDub) "DUB" else "SUB", 0.8f) {
+                        animeDub = !animeDub
+                        renderServerChips()
+                        loadCurrentStream()
+                        statusMsg.text = "TV audio: \${if (animeDub) "DUB" else "SUB"}"
+                    })
+                }
+                remoteBox.addView(epCtrlRow)
+            }
+
             val remoteRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                setPadding(0, UiHelpers.dp(this@PlayerActivity, 10), 0, 0)
             }
             remoteRow.addView(Button(this).apply {
                 text = "Reload TV"
@@ -4005,11 +4749,13 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
                     sheet.dismiss()
                 }
             })
-            pairingSection.addView(remoteRow)
+            remoteBox.addView(remoteRow)
+            pairingSection.addView(remoteBox)
         }
 
         box.addView(pairingSection)
-        sheet.setContentView(box)
+        val scroll = ScrollView(this).apply { addView(box) }
+        sheet.setContentView(scroll)
         sheet.show()
     }
 
@@ -4335,23 +5081,88 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
-            val jsCommand = when (event.keyCode) {
-                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ->
-                    "if(v.paused){v.play().catch(function(){});}else{v.pause();}"
-                KeyEvent.KEYCODE_MEDIA_PLAY ->
-                    "v.play().catch(function(){});"
-                KeyEvent.KEYCODE_MEDIA_PAUSE ->
-                    "v.pause();"
-                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD ->
-                    "v.currentTime=Math.min((v.duration||1e9),(v.currentTime||0)+10);"
-                KeyEvent.KEYCODE_MEDIA_REWIND ->
-                    "v.currentTime=Math.max(0,(v.currentTime||0)-10);"
-                else -> null
+            if (cursorModeEnabled) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> { moveCursor(0, -1); return true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { moveCursor(0, 1); return true }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { moveCursor(-1, 0); return true }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { moveCursor(1, 0); return true }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                        clickAtCursor()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_YELLOW -> {
+                        toggleTvHud()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_BACK -> {
+                        toggleCursorMode(false)
+                        return true
+                    }
+                }
             }
-            if (jsCommand != null && !webViewCrashed) {
-                val script = "(function(){function walk(d){if(!d)return;d.querySelectorAll('video').forEach(function(v){try{\$jsCommand}catch(e){}});d.querySelectorAll('iframe').forEach(function(f){try{walk(f.contentDocument);}catch(e){}});}walk(document);})();"
-                webView.evaluateJavascript(script, null)
-                return true
+
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> {
+                    togglePlayPauseSmart("toggle")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                    togglePlayPauseSmart("play")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    togglePlayPauseSmart("pause")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> {
+                    seekRelativeSmart(10)
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> {
+                    seekRelativeSmart(-10)
+                    return true
+                }
+                KeyEvent.KEYCODE_VOLUME_MUTE -> {
+                    toggleMuteSmart()
+                    return true
+                }
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_YELLOW -> {
+                    toggleTvHud()
+                    return true
+                }
+                KeyEvent.KEYCODE_PROG_BLUE -> {
+                    toggleCursorMode()
+                    return true
+                }
+                KeyEvent.KEYCODE_PROG_RED -> {
+                    showServerPickerDialog()
+                    return true
+                }
+            }
+
+            if (tvHudVisible) {
+                if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                    hideTvHud()
+                    return true
+                }
+                scheduleHudAutoHide()
+            } else if ((isInlineFullscreen || receiveCastCode != null || UiHelpers.isTvDevice(this)) && !webViewCrashed && webView.hasFocus()) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        showTvHud()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        seekRelativeSmart(-10)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        seekRelativeSmart(10)
+                        return true
+                    }
+                }
             }
         }
         return super.dispatchKeyEvent(event)
@@ -4360,11 +5171,19 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
     private fun setupBackHandler() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (cursorModeEnabled) {
+                    toggleCursorMode(false)
+                    return
+                }
+                if (tvHudVisible) {
+                    hideTvHud()
+                    return
+                }
                 if (fullscreenContainer != null && !webViewCrashed) {
                     webView.webChromeClient?.onHideCustomView()
                     return
                 }
-                if (isInlineFullscreen) {
+                if (isInlineFullscreen && receiveCastCode == null) {
                     toggleInlineFullscreen(false)
                     return
                 }
@@ -4391,6 +5210,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
     override fun onDestroy() {
         receiveCastCode = null
         castPollHandler.removeCallbacksAndMessages(null)
+        hudHandler.removeCallbacksAndMessages(null)
         popupHandler.removeCallbacksAndMessages(null)
         if (!webViewCrashed) webView.destroy()
         super.onDestroy()

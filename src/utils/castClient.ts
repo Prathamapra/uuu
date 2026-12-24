@@ -1,10 +1,10 @@
-import type { CastMediaPayload, CastSession } from '../../backend/cast';
+import type { CastMediaPayload, CastRemoteCommand, CastSession } from '../../backend/cast';
 import type { Movie } from '../types/movie';
 
 const PAIRED_CODE_KEY = 'openmovies_cast_code_v1';
 const AUTO_SYNC_KEY = 'openmovies_cast_autosync_v1';
 
-export type { CastMediaPayload, CastSession };
+export type { CastMediaPayload, CastRemoteCommand, CastSession };
 
 export function readPairedTvCode(): string | null {
   try {
@@ -110,12 +110,14 @@ export async function fetchTvCastSession(
 export async function sendTvCastCommand(
   code: string,
   payload: {
-    action: 'pair' | 'load' | 'update' | 'reload' | 'disconnect';
+    action: 'pair' | 'load' | 'update' | 'reload' | 'control' | 'disconnect';
     media?: CastMediaPayload;
     season?: number;
     episode?: number;
     serverId?: string;
     dub?: boolean;
+    remoteCommand?: CastRemoteCommand;
+    remoteDelta?: number;
     controllerName?: string;
     nonce?: number;
   }
