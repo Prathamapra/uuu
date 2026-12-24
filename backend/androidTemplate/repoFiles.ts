@@ -897,6 +897,82 @@ class CatalogRepository(context: Context) {
         return diskCache.get(cacheKey, allowStale = true)?.let { MediaItem.listFromJsonString(it) }
             ?: emptyList()
     }
+
+    fun normalizeCastBaseUrl(raw: String): String? {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return null
+        val withScheme = if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true)) {
+            trimmed
+        } else {
+            "https://\$trimmed"
+        }
+        return runCatching {
+            val u = URL(withScheme)
+            if (u.protocol == "https" || u.protocol == "http") {
+                "\${u.protocol}://\${u.authority}"
+            } else null
+        }.getOrNull()
+    }
+
+    fun createCastSession(baseUrl: String): JSONObject? {
+        val base = normalizeCastBaseUrl(baseUrl) ?: return null
+        val resp = httpPostJson("\$base/api/cast/sessions", "{}", 7000) ?: return null
+        return runCatching { JSONObject(resp) }.getOrNull()
+    }
+
+    fun fetchCastSession(baseUrl: String, code: String, sinceVersion: Int? = null): JSONObject? {
+        val base = normalizeCastBaseUrl(baseUrl) ?: return null
+        val clean = code.filter { it.isDigit() }.take(6)
+        if (clean.length != 6) return null
+        val qs = if (sinceVersion != null) "?since=\$sinceVersion" else ""
+        val resp = httpGet("\$base/api/cast/sessions/\$clean\$qs", 6000) ?: return null
+        return runCatching { JSONObject(resp) }.getOrNull()
+    }
+
+    fun sendCastCommand(baseUrl: String, code: String, payload: JSONObject): Pair<Boolean, String?> {
+        val base = normalizeCastBaseUrl(baseUrl) ?: return false to "Enter your Open Movies web URL first."
+        val clean = code.filter { it.isDigit() }.take(6)
+        if (clean.length != 6) return false to "Enter a valid 6-digit TV code."
+        val res = runCatching {
+            val conn = (URL("\$base/api/cast/sessions/\$clean/command").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 7000
+                readTimeout = 7000
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (compatible; OpenMoviesAndroid/2.0)")
+            }
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val status = conn.responseCode
+            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            conn.disconnect()
+            if (status in 200..299) {
+                true to null
+            } else {
+                val err = runCatching { JSONObject(body).optString("error") }.getOrNull()
+                    ?.takeIf { it.isNotBlank() } ?: "TV code not found or expired."
+                false to err
+            }
+        }.getOrElse { false to "Could not reach \$base" }
+        return res
+    }
+
+    fun deleteCastSession(baseUrl: String, code: String) {
+        val base = normalizeCastBaseUrl(baseUrl) ?: return
+        val clean = code.filter { it.isDigit() }.take(6)
+        if (clean.length != 6) return
+        runCatching {
+            val conn = (URL("\$base/api/cast/sessions/\$clean").openConnection() as HttpURLConnection).apply {
+                requestMethod = "DELETE"
+                connectTimeout = 4000
+                readTimeout = 4000
+            }
+            conn.responseCode
+            conn.disconnect()
+        }
+    }
 }
 `;
 }

@@ -25,9 +25,22 @@ async function startDevServer() {
           else if (Array.isArray(v)) headers.set(k, v.join(', '));
         }
 
+        const method = (req.method || 'GET').toUpperCase();
+        let body: Buffer | undefined;
+        if (method !== 'GET' && method !== 'HEAD') {
+          const chunks: Buffer[] = [];
+          for await (const chunk of req) {
+            chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+          }
+          if (chunks.length > 0) {
+            body = Buffer.concat(chunks);
+          }
+        }
+
         const webReq = new Request(webUrl, {
-          method: req.method || 'GET',
+          method,
           headers,
+          body: body ? new Uint8Array(body) : undefined,
         });
 
         const webRes = await app.fetch(webReq, {

@@ -10,10 +10,12 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.app.Dialog
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import androidx.core.graphics.PathParser
 import android.text.InputType
 import android.text.TextUtils
@@ -260,8 +262,30 @@ class MainActivity : AppCompatActivity() {
                 recreate()
             }
         }
+        val tvReceiverBtn = TextView(this).apply {
+            text = "TV"
+            contentDescription = "TV Receiver Mode"
+            isFocusable = true
+            isClickable = true
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
+            setTypeface(UiHelpers.monoTypeface(), Typeface.BOLD)
+            background = UiHelpers.focusableBg(
+                fillHex = UiHelpers.COLOR_SURFACE,
+                radiusDp = UiHelpers.btnRadiusDp(),
+                context = this@MainActivity,
+                strokeHex = UiHelpers.COLOR_BORDER_STRONG
+            )
+            setPadding(UiHelpers.dp(this@MainActivity, 9), UiHelpers.dp(this@MainActivity, 6), UiHelpers.dp(this@MainActivity, 9), UiHelpers.dp(this@MainActivity, 6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(0, 0, UiHelpers.dp(this@MainActivity, 6), 0) }
+            setOnClickListener { showTvReceiverDialog() }
+        }
         header.addView(UiHelpers.brandLogoMark(this, 24))
         header.addView(brandText)
+        header.addView(tvReceiverBtn)
         header.addView(themeSwitch)
         header.addView(modeSwitch)
 
@@ -1775,5 +1799,182 @@ class MainActivity : AppCompatActivity() {
 
             libraryDownloadsList.addView(row)
         }
+    }
+
+    private fun showTvReceiverDialog() {
+        val dialog = Dialog(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiHelpers.roundedBg(UiHelpers.COLOR_SURFACE, 12, this@MainActivity, UiHelpers.COLOR_BORDER_STRONG)
+            setPadding(UiHelpers.dp(this@MainActivity, 20), UiHelpers.dp(this@MainActivity, 20), UiHelpers.dp(this@MainActivity, 20), UiHelpers.dp(this@MainActivity, 20))
+            layoutParams = ViewGroup.LayoutParams(UiHelpers.dp(this@MainActivity, 340), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        val titleView = TextView(this).apply {
+            text = UiHelpers.formatHeading("Watch on TV Receiver")
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            UiHelpers.markDotHeading(this, bold = true)
+        }
+        val subtitleView = TextView(this).apply {
+            text = "Pair this screen with your phone — enter your Open Movies web URL once to generate a 6-digit TV code."
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT_MUTED))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, UiHelpers.dp(this@MainActivity, 6), 0, UiHelpers.dp(this@MainActivity, 12))
+        }
+        val urlInput = EditText(this).apply {
+            hint = "https://your-openmovies-site.workers.dev"
+            setText(userStore.getCastServerUrl())
+            setHintTextColor(Color.parseColor(UiHelpers.COLOR_HINT))
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            isSingleLine = true
+            background = UiHelpers.roundedBg(UiHelpers.COLOR_BG, UiHelpers.btnRadiusDp(), this@MainActivity, UiHelpers.COLOR_BORDER)
+            setPadding(UiHelpers.dp(this@MainActivity, 12), UiHelpers.dp(this@MainActivity, 10), UiHelpers.dp(this@MainActivity, 12), UiHelpers.dp(this@MainActivity, 10))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@MainActivity, 42)).apply {
+                setMargins(0, 0, 0, UiHelpers.dp(this@MainActivity, 10))
+            }
+        }
+        val codeDisplay = TextView(this).apply {
+            text = "--- ---"
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 32f)
+            UiHelpers.markDotHeading(this, bold = true)
+            letterSpacing = 0.16f
+            background = UiHelpers.roundedBg(UiHelpers.COLOR_BG, 8, this@MainActivity, UiHelpers.COLOR_BORDER_STRONG)
+            setPadding(UiHelpers.dp(this@MainActivity, 14), UiHelpers.dp(this@MainActivity, 14), UiHelpers.dp(this@MainActivity, 14), UiHelpers.dp(this@MainActivity, 14))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(0, UiHelpers.dp(this@MainActivity, 6), 0, UiHelpers.dp(this@MainActivity, 8))
+            }
+        }
+        val statusText = TextView(this).apply {
+            text = "Tap Start TV Code to wait for your phone."
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT_SECONDARY))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, UiHelpers.dp(this@MainActivity, 12))
+        }
+
+        var activeCode: String? = null
+        var activeBaseUrl: String? = null
+        var activeVersion: Int = 0
+        var stopped = false
+
+        val pollHandler = Handler(Looper.getMainLooper())
+        val pollRunnable = object : Runnable {
+            override fun run() {
+                val c = activeCode ?: return
+                val b = activeBaseUrl ?: return
+                if (stopped) return
+                repo.runAsync({
+                    repo.fetchCastSession(b, c, activeVersion)
+                }) { resp ->
+                    if (stopped) return@runAsync
+                    val session = resp?.optJSONObject("session")
+                    if (session != null) {
+                        activeVersion = session.optInt("version", activeVersion)
+                        val connected = session.optBoolean("connected", false)
+                        val mediaObj = session.optJSONObject("media")
+                        if (mediaObj != null && mediaObj.optString("imdbId").isNotBlank()) {
+                            stopped = true
+                            dialog.dismiss()
+                            val media = MediaItem.fromJson(mediaObj)
+                            startActivity(Intent(this@MainActivity, PlayerActivity::class.java).apply {
+                                putExtra("media_json", media.toJson().toString())
+                                putExtra("cast_receive_url", b)
+                                putExtra("cast_receive_code", c)
+                                putExtra("cast_receive_version", activeVersion)
+                                putExtra("cast_receive_season", session.optInt("season", 1))
+                                putExtra("cast_receive_episode", session.optInt("episode", 1))
+                                putExtra("cast_receive_server", session.optString("serverId"))
+                                putExtra("cast_receive_dub", session.optBoolean("dub", false))
+                            })
+                            return@runAsync
+                        } else if (connected) {
+                            statusText.text = "Phone connected — pick any title on your phone to play here."
+                        }
+                    }
+                    if (!stopped) pollHandler.postDelayed(this, 1800L)
+                }
+            }
+        }
+
+        val startBtn = Button(this).apply {
+            text = "Start TV Code"
+            isAllCaps = false
+            isFocusable = true
+            setTextColor(Color.WHITE)
+            setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+            textSize = 13f
+            background = UiHelpers.focusableBg(UiHelpers.COLOR_ACCENT, UiHelpers.btnRadiusDp(), this@MainActivity, UiHelpers.COLOR_ACCENT, 1, "#FFFFFF", 2)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@MainActivity, 44)).apply {
+                setMargins(0, 0, 0, UiHelpers.dp(this@MainActivity, 8))
+            }
+            setOnClickListener {
+                val base = repo.normalizeCastBaseUrl(urlInput.text?.toString().orEmpty())
+                if (base == null) {
+                    statusText.text = "Enter a valid web URL (e.g. https://your-site.workers.dev)"
+                    return@setOnClickListener
+                }
+                userStore.setCastServerUrl(base)
+                statusText.text = "Creating TV code..."
+                repo.runAsync({
+                    repo.createCastSession(base)
+                }) { created ->
+                    val code = created?.optString("code").orEmpty()
+                    val sess = created?.optJSONObject("session")
+                    if (code.length == 6 && sess != null) {
+                        activeCode = code
+                        activeBaseUrl = base
+                        activeVersion = sess.optInt("version", 1)
+                        codeDisplay.text = "${code.substring(0, 3)} ${code.substring(3)}"
+                        statusText.text = "On your phone, tap Cast to TV and enter this code."
+                        pollHandler.removeCallbacks(pollRunnable)
+                        pollHandler.postDelayed(pollRunnable, 1800L)
+                    } else {
+                        statusText.text = "Could not reach $base/api/cast/sessions"
+                    }
+                }
+            }
+        }
+
+        val wirelessBtn = Button(this).apply {
+            text = "Open System Screen Mirroring"
+            isAllCaps = false
+            isFocusable = true
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            textSize = 12.5f
+            background = UiHelpers.focusableBg(UiHelpers.COLOR_BG, UiHelpers.btnRadiusDp(), this@MainActivity, UiHelpers.COLOR_BORDER)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@MainActivity, 42))
+            setOnClickListener {
+                val opened = runCatching {
+                    startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+                    true
+                }.getOrDefault(false)
+                if (!opened) {
+                    runCatching { startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
+                        .onFailure {
+                            Toast.makeText(this@MainActivity, "Open Cast / Smart View from Android Quick Settings.", Toast.LENGTH_SHORT).show()
+                        }
+                }
+            }
+        }
+
+        dialog.setOnDismissListener {
+            stopped = true
+            pollHandler.removeCallbacksAndMessages(null)
+        }
+
+        box.addView(titleView)
+        box.addView(subtitleView)
+        box.addView(urlInput)
+        box.addView(codeDisplay)
+        box.addView(statusText)
+        box.addView(startBtn)
+        box.addView(wirelessBtn)
+        dialog.setContentView(box)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.show()
     }
 }

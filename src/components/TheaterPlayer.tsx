@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
+  Cast,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -19,11 +20,27 @@ import { CURATED_ANIME, CURATED_MOVIES, CURATED_TV_SHOWS } from '../data/movies'
 import { EpisodeInfo, Movie } from '../types/movie';
 import { MoviePoster } from './MoviePoster';
 import { BrowserBlockerPanel } from './BrowserBlockerPanel';
+import { CastToTvModal } from './CastToTvModal';
 import {
   AnimeTmdbMapping,
   fetchAnimeByIdClient,
   fetchAnimeMappingClient,
 } from '../utils/anilistClient';
+import {
+  ANIME_STREAM_SOURCES,
+  MOVIE_STREAM_SOURCES,
+  TV_STREAM_SOURCES,
+  VIDRIFT_ORIGIN,
+} from '../utils/streamSources';
+import {
+  formatTvCode,
+  readCastAutoSync,
+  readPairedTvCode,
+  sendTvCastCommand,
+  toCastMediaPayload,
+  writeCastAutoSync,
+  writePairedTvCode,
+} from '../utils/castClient';
 
 interface TheaterPlayerProps {
   movie: Movie;
@@ -33,243 +50,10 @@ interface TheaterPlayerProps {
   onPlayMovie: (movie: Movie) => void;
   isSaved: (imdbId: string) => boolean;
   onToggleSave: (movie: Movie) => void;
+  onOpenTvReceiver?: () => void;
+  pairedTvCode?: string | null;
+  onPairedTvCodeChange?: (code: string | null) => void;
 }
-
-interface VidriftBuildOpts {
-  title?: string;
-  poster?: string;
-  dub?: boolean;
-}
-
-interface MovieStreamSource {
-  id: string;
-  label: string;
-  requiresTmdb?: boolean;
-  getUrl: (ids: { imdbId: string; tmdbId?: string; title?: string; poster?: string }) => string | null;
-}
-
-interface TvStreamSource {
-  id: string;
-  label: string;
-  requiresTmdb?: boolean;
-  getUrl: (
-    ids: { imdbId: string; tmdbId?: string; title?: string; poster?: string },
-    season: number,
-    episode: number
-  ) => string | null;
-}
-
-interface AnimeStreamSource {
-  id: string;
-  label: string;
-  requiresMal?: boolean;
-  getUrl: (
-    ids: { anilistId: string; malId?: string },
-    episode: number,
-    opts?: VidriftBuildOpts
-  ) => string | null;
-}
-
-const VIDRIFT_ORIGIN = 'https://embed.vidrift.net';
-
-const pickImdbOrTmdb = (imdbId: string, tmdbId?: string): string | null => {
-  if (/^tt\d+$/i.test(imdbId)) return imdbId;
-  return tmdbId || null;
-};
-
-const buildVidriftUrl = (path: string, opts: VidriftBuildOpts = {}): string => {
-  const params = new URLSearchParams();
-  if (
-    opts.title &&
-    opts.title.trim() &&
-    !/^IMDb (?:Feature|Series) \(tt\d+\)$/i.test(opts.title.trim())
-  ) {
-    params.set('title', opts.title.trim());
-  }
-  params.set('brandColor', 'd71921');
-  if (opts.poster && /^https:\/\//i.test(opts.poster)) {
-    params.set('poster', opts.poster);
-  }
-  params.set('download', '1');
-  params.set('fs', 'parent');
-  params.set('mobileSheets', 'fullscreen');
-  if (opts.dub) {
-    params.set('dub', '1');
-  }
-  return `${VIDRIFT_ORIGIN}/embed/${path}?${params.toString()}`;
-};
-
-const MOVIE_STREAM_SOURCES: MovieStreamSource[] = [
-  {
-    id: 'vidrift-movie',
-    label: 'Server 1 · Vidrift',
-    requiresTmdb: true,
-    getUrl: ({ tmdbId, title, poster }) =>
-      tmdbId ? buildVidriftUrl(`movie/${encodeURIComponent(tmdbId)}`, { title, poster }) : null,
-  },
-  {
-    id: 'apiplayer-movie',
-    label: 'Server 2 · ApiPlayer',
-    requiresTmdb: true,
-    getUrl: ({ tmdbId }) =>
-      tmdbId
-        ? `https://apiplayer.ru/embed/movie/${encodeURIComponent(tmdbId)}?autoplay=1&lang=en`
-        : null,
-  },
-  {
-    id: '111movies',
-    label: 'Server 3 · 111Movies',
-    getUrl: ({ imdbId, tmdbId }) => {
-      const id = pickImdbOrTmdb(imdbId, tmdbId);
-      return id ? `https://111movies.net/movie/${encodeURIComponent(id)}` : null;
-    },
-  },
-  {
-    id: 'hdplay4u',
-    label: 'Server 4 · HDPlay4u',
-    getUrl: ({ imdbId }) =>
-      /^tt\d+$/i.test(imdbId) ? `https://hdplay4u.tv/${encodeURIComponent(imdbId)}` : null,
-  },
-  {
-    id: 'vidsrc-mov',
-    label: 'Server 5 · VidSrc.mov',
-    getUrl: ({ imdbId, tmdbId }) => {
-      const id = pickImdbOrTmdb(imdbId, tmdbId);
-      return id ? `https://vidsrc.mov/embed/movie/${encodeURIComponent(id)}` : null;
-    },
-  },
-  {
-    id: 'vidsrc-buzz',
-    label: 'Server 6 · VidSrc.buzz',
-    getUrl: ({ imdbId, tmdbId }) => {
-      const id = pickImdbOrTmdb(imdbId, tmdbId);
-      return id ? `https://vidsrc.buzz/embed/movie/${encodeURIComponent(id)}` : null;
-    },
-  },
-  {
-    id: '2embed',
-    label: 'Server 7 · 2Embed',
-    getUrl: ({ imdbId, tmdbId }) => {
-      const id = pickImdbOrTmdb(imdbId, tmdbId);
-      return id ? `https://vidcore.io/movie/${encodeURIComponent(id)}?autoplay=true` : null;
-    },
-  },
-  {
-    id: '2embed2',
-    label: 'Server 8 · 2Embed2',
-    getUrl: ({ imdbId, tmdbId }) => {
-      const id = pickImdbOrTmdb(imdbId, tmdbId);
-      return id ? `https://www.2embed.cc/embed/${encodeURIComponent(id)}` : null;
-    },
-  },
-  {
-    id: 'multiembed-movie',
-    label: 'Server 9 · MultiEmbed',
-    getUrl: ({ imdbId, tmdbId }) =>
-      /^tt\d+$/i.test(imdbId)
-        ? `https://multiembed.mov/?video_id=${encodeURIComponent(imdbId)}`
-        : tmdbId
-          ? `https://multiembed.mov/?video_id=${encodeURIComponent(tmdbId)}&tmdb=1`
-          : null,
-  },
-];
-
-const TV_STREAM_SOURCES: TvStreamSource[] = [
-  {
-    id: 'vidrift-tv',
-    label: 'Server 1 · Vidrift',
-    requiresTmdb: true,
-    getUrl: ({ tmdbId, title, poster }, s, e) =>
-      tmdbId
-        ? buildVidriftUrl(`tv/${encodeURIComponent(tmdbId)}/${s}/${e}`, { title, poster })
-        : null,
-  },
-  {
-    id: 'apiplayer-tv',
-    label: 'Server 2 · ApiPlayer',
-    requiresTmdb: true,
-    getUrl: ({ tmdbId }, s, e) =>
-      tmdbId
-        ? `https://apiplayer.ru/embed/tv/${encodeURIComponent(tmdbId)}/${s}/${e}?autoplay=1&lang=en`
-        : null,
-  },
-  {
-    id: '111movies-tv',
-    label: 'Server 3 · 111Movies',
-    getUrl: ({ imdbId, tmdbId }, s, e) => {
-      const id = pickImdbOrTmdb(imdbId, tmdbId);
-      return id ? `https://111movies.net/tv/${encodeURIComponent(id)}/${s}/${e}` : null;
-    },
-  },
-  {
-    id: 'hdplay4u-tv',
-    label: 'Server 4 · HDPlay4u',
-    getUrl: ({ imdbId }, s, e) =>
-      /^tt\d+$/i.test(imdbId)
-        ? `https://hdplay4u.tv/series/${encodeURIComponent(imdbId)}/s-${String(s).padStart(2, '0')}/ep-${String(e).padStart(2, '0')}`
-        : null,
-  },
-  {
-    id: 'vidsrc-mov-tv',
-    label: 'Server 5 · VidSrc.mov',
-    getUrl: ({ imdbId, tmdbId }, s, e) => {
-      const id = pickImdbOrTmdb(imdbId, tmdbId);
-      return id ? `https://vidsrc.mov/embed/tv/${encodeURIComponent(id)}/${s}/${e}` : null;
-    },
-  },
-  {
-    id: 'vidsrc-buzz-tv',
-    label: 'Server 6 · VidSrc.buzz',
-    getUrl: ({ imdbId, tmdbId }, s, e) => {
-      const id = pickImdbOrTmdb(imdbId, tmdbId);
-      return id ? `https://vidsrc.buzz/embed/tv/${encodeURIComponent(id)}/${s}/${e}` : null;
-    },
-  },
-  {
-    id: '2embed-tv',
-    label: 'Server 7 · 2Embed',
-    getUrl: ({ imdbId, tmdbId }, s, e) => {
-      const id = pickImdbOrTmdb(imdbId, tmdbId);
-      return id ? `https://vidcore.io/tv/${encodeURIComponent(id)}/${s}/${e}?autoplay=true` : null;
-    },
-  },
-  {
-    id: '2embed2-tv',
-    label: 'Server 8 · 2Embed2',
-    getUrl: ({ imdbId, tmdbId }, s, e) => {
-      const id = pickImdbOrTmdb(imdbId, tmdbId);
-      return id ? `https://www.2embed.cc/embedtv/${encodeURIComponent(id)}&s=${s}&e=${e}` : null;
-    },
-  },
-  {
-    id: 'multiembed-tv',
-    label: 'Server 9 · MultiEmbed',
-    getUrl: ({ imdbId, tmdbId }, s, e) =>
-      /^tt\d+$/i.test(imdbId)
-        ? `https://multiembed.mov/?video_id=${encodeURIComponent(imdbId)}&s=${s}&e=${e}`
-        : tmdbId
-          ? `https://multiembed.mov/?video_id=${encodeURIComponent(tmdbId)}&tmdb=1&s=${s}&e=${e}`
-          : null,
-  },
-];
-
-const ANIME_STREAM_SOURCES: AnimeStreamSource[] = [
-  {
-    id: 'vidrift-anime',
-    label: 'Server 1 · Vidrift',
-    getUrl: ({ anilistId }, episode, opts) =>
-      buildVidriftUrl(`anilist/${encodeURIComponent(anilistId)}/${episode}`, opts),
-  },
-  {
-    id: 'zokoanime-anime',
-    label: 'Server 2 · ZokoAnime',
-    requiresMal: true,
-    getUrl: ({ malId }, episode, opts) =>
-      malId
-        ? `https://zokoanime.video/stream/mal/${encodeURIComponent(malId)}/${episode}/${opts?.dub ? 'dub' : 'sub'}?color=35d5bf`
-        : null,
-  },
-];
 
 export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
   movie,
@@ -279,6 +63,9 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
   onPlayMovie,
   isSaved,
   onToggleSave,
+  onOpenTvReceiver,
+  pairedTvCode: pairedTvCodeProp,
+  onPairedTvCodeChange,
 }) => {
   const [theaterWide, setTheaterWide] = useState(false);
   const [frameKey, setFrameKey] = useState(0);
@@ -305,10 +92,20 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
   });
   const [showAdBlockerPanel, setShowAdBlockerPanel] = useState(false);
   const [showDownloadPanel, setShowDownloadPanel] = useState(false);
+  const [showCastModal, setShowCastModal] = useState(false);
+  const [localPairedCode, setLocalPairedCode] = useState<string | null>(() => readPairedTvCode());
+  const [castAutoSync, setCastAutoSync] = useState<boolean>(() => readCastAutoSync());
   const [showStreamripEmbed, setShowStreamripEmbed] = useState(false);
   const [blockedPopupsCount, setBlockedPopupsCount] = useState(0);
   const [escapedTabsCount, setEscapedTabsCount] = useState(0);
   const [popupNoticeDismissed, setPopupNoticeDismissed] = useState(false);
+
+  const pairedTvCode = pairedTvCodeProp !== undefined ? pairedTvCodeProp : localPairedCode;
+  const setPairedTvCode = (code: string | null) => {
+    setLocalPairedCode(code);
+    writePairedTvCode(code);
+    onPairedTvCodeChange?.(code);
+  };
 
   const isAnime = enrichedMovie.mediaType === 'anime';
   const isTv = enrichedMovie.mediaType === 'tv';
@@ -909,6 +706,41 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
   const fallbackTvSource =
     TV_STREAM_SOURCES.find((s) => !s.requiresTmdb) || TV_STREAM_SOURCES[1];
 
+  const lastCastKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (!pairedTvCode || !castAutoSync) return;
+    const syncPayload = {
+      ...enrichedMovie,
+      malId: enrichedMovie.malId || animeTmdbMapping?.malId,
+    };
+    const key = `${pairedTvCode}:${syncPayload.imdbId}:${displaySeason}:${displayEpisode}:${activeSourceId}:${animeDub ? 'dub' : 'sub'}:${syncPayload.tmdbId || ''}:${syncPayload.malId || ''}`;
+    if (lastCastKeyRef.current === key) return;
+    const timer = window.setTimeout(() => {
+      lastCastKeyRef.current = key;
+      sendTvCastCommand(pairedTvCode, {
+        action: 'load',
+        media: toCastMediaPayload(syncPayload),
+        season: displaySeason,
+        episode: displayEpisode,
+        serverId: activeSourceId,
+        dub: animeDub,
+        controllerName: 'Web Player',
+      }).catch(() => {
+        // Leave pairing untouched on transient network glitches
+      });
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [
+    pairedTvCode,
+    castAutoSync,
+    enrichedMovie,
+    animeTmdbMapping?.malId,
+    displaySeason,
+    displayEpisode,
+    activeSourceId,
+    animeDub,
+  ]);
+
   return (
     <div className="min-h-[calc(100vh-65px)] bg-[var(--om-bg)] pb-16">
       {/* Top Action Strip */}
@@ -994,6 +826,19 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
           >
             <Download className="w-3.5 h-3.5" />
             Download
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowCastModal(true)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 min-h-[40px] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              pairedTvCode
+                ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300 hover:border-emerald-400'
+                : 'border-[var(--om-border-strong)] bg-[var(--om-surface)] text-[var(--om-text)] hover:border-[var(--om-accent)]'
+            }`}
+          >
+            <Cast className="w-3.5 h-3.5" />
+            {pairedTvCode ? `TV ${formatTvCode(pairedTvCode)}` : 'Cast to TV'}
           </button>
 
           {embedUrl && (
@@ -1751,6 +1596,45 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
         </div>
         </div>
       </section>
+      <CastToTvModal
+        isOpen={showCastModal}
+        onClose={() => setShowCastModal(false)}
+        movie={{
+          ...enrichedMovie,
+          malId: enrichedMovie.malId || animeTmdbMapping?.malId,
+        }}
+        season={displaySeason}
+        episode={displayEpisode}
+        isTv={isTv}
+        isAnime={isAnime}
+        animeDub={animeDub}
+        activeServerId={activeSourceId}
+        sources={sourcesList.map((s) => ({ id: s.id, label: s.label }))}
+        pairedCode={pairedTvCode}
+        autoSync={castAutoSync}
+        onToggleAutoSync={(next) => {
+          setCastAutoSync(next);
+          writeCastAutoSync(next);
+        }}
+        onPaired={(code) => {
+          setPairedTvCode(code);
+          lastCastKeyRef.current = `${code}:${enrichedMovie.imdbId}:${displaySeason}:${displayEpisode}:${activeSourceId}:${animeDub ? 'dub' : 'sub'}:${enrichedMovie.tmdbId || ''}:${enrichedMovie.malId || animeTmdbMapping?.malId || ''}`;
+        }}
+        onDisconnected={() => {
+          setPairedTvCode(null);
+          lastCastKeyRef.current = '';
+        }}
+        onOpenTvReceiver={() => onOpenTvReceiver?.()}
+        onSelectServer={(sid) =>
+          isAnime
+            ? setAnimeSourceId(sid)
+            : isTv
+              ? setTvSourceId(sid)
+              : setMovieSourceId(sid)
+        }
+        onStepEpisode={handleStepEpisode}
+        onToggleDub={() => setAnimeDub((d) => !d)}
+      />
     </div>
   );
 };

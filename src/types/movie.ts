@@ -39,4 +39,4 @@ export interface Movie {
   isLiveResult?: boolean;
 }
 
-export type AppPage = 'home' | 'discover' | 'anime' | 'search' | 'watchlist' | 'watch';
+export type AppPage = 'home' | 'discover' | 'anime' | 'search' | 'watchlist' | 'watch' | 'tv';

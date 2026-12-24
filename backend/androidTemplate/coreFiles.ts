@@ -719,6 +719,9 @@ class UserStore(context: Context) {
         private const val KEY_WATCHLIST = "watchlist_v2"
         private const val KEY_HISTORY = "history_v2"
         private const val KEY_POS_PREFIX = "pos_"
+        private const val KEY_CAST_SERVER_URL = "cast_server_url_v1"
+        private const val KEY_CAST_PAIRED_CODE = "cast_paired_code_v1"
+        private const val KEY_CAST_AUTO_SYNC = "cast_auto_sync_v1"
     }
 
     fun getWatchlist(): List<MediaItem> =
@@ -767,6 +770,35 @@ class UserStore(context: Context) {
 
     fun clearPlaybackPosition(key: String) {
         prefs.edit().remove(KEY_POS_PREFIX + key).apply()
+    }
+
+    fun getCastServerUrl(): String =
+        (prefs.getString(KEY_CAST_SERVER_URL, "") ?: "").trim().trimEnd('/')
+
+    fun setCastServerUrl(url: String) {
+        val cleaned = url.trim().trimEnd('/')
+        prefs.edit().putString(KEY_CAST_SERVER_URL, cleaned).apply()
+    }
+
+    fun getPairedTvCode(): String? {
+        val code = (prefs.getString(KEY_CAST_PAIRED_CODE, "") ?: "").filter { it.isDigit() }
+        return if (code.length == 6) code else null
+    }
+
+    fun setPairedTvCode(code: String?) {
+        val clean = code?.filter { it.isDigit() }.orEmpty()
+        if (clean.length == 6) {
+            prefs.edit().putString(KEY_CAST_PAIRED_CODE, clean).apply()
+        } else {
+            prefs.edit().remove(KEY_CAST_PAIRED_CODE).apply()
+        }
+    }
+
+    fun isCastAutoSyncEnabled(): Boolean =
+        prefs.getBoolean(KEY_CAST_AUTO_SYNC, true)
+
+    fun setCastAutoSyncEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_CAST_AUTO_SYNC, enabled).apply()
     }
 }
 `;

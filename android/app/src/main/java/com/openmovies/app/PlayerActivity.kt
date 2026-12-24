@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
+import android.provider.Settings
 import android.text.InputType
 import android.text.TextUtils
 import android.util.TypedValue
@@ -78,12 +79,75 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var playerProgress: ProgressBar
     private lateinit var topTitleView: TextView
     private lateinit var fullscreenBtn: Button
+    private lateinit var castBtn: Button
     private lateinit var saveBtn: Button
     private lateinit var downloadBtn: Button
     private lateinit var serverStrip: LinearLayout
     private lateinit var episodeControlsContainer: LinearLayout
     private lateinit var detailsView: TextView
     private lateinit var shieldStatusView: TextView
+
+    private var pairedCastCode: String? = null
+    private var receiveCastCode: String? = null
+    private var receiveCastBaseUrl: String? = null
+    private var receiveCastVersion: Int = 0
+    private var receiveCastNonce: Long = 0L
+    private var lastSyncedCastKey: String = ""
+    private val castPollHandler = Handler(Looper.getMainLooper())
+    private val castReceiveRunnable = object : Runnable {
+        override fun run() {
+            val code = receiveCastCode ?: return
+            val base = receiveCastBaseUrl ?: return
+            repo.runAsync({
+                repo.fetchCastSession(base, code, receiveCastVersion)
+            }) { resp ->
+                val session = resp?.optJSONObject("session")
+                if (session != null) {
+                    receiveCastVersion = session.optInt("version", receiveCastVersion)
+                    val action = session.optString("action")
+                    val nonce = session.optLong("nonce", 0L)
+                    if (action == "disconnect") {
+                        Toast.makeText(this@PlayerActivity, "Phone disconnected from TV", Toast.LENGTH_SHORT).show()
+                        finish()
+                        return@runAsync
+                    }
+                    if (action == "reload" && nonce != receiveCastNonce) {
+                        receiveCastNonce = nonce
+                        loadCurrentStream()
+                    } else {
+                        receiveCastNonce = nonce
+                        val nextMediaObj = session.optJSONObject("media")
+                        val nextSeason = session.optInt("season", activeSeason).coerceAtLeast(1)
+                        val nextEpisode = session.optInt("episode", activeEpisode).coerceAtLeast(1)
+                        val nextServer = session.optString("serverId").takeIf { it.isNotBlank() }
+                        val nextDub = session.optBoolean("dub", animeDub)
+                        var changed = false
+                        if (nextMediaObj != null && nextMediaObj.optString("imdbId").isNotBlank()) {
+                            val nextItem = MediaItem.fromJson(nextMediaObj)
+                            if (nextItem.imdbId != item.imdbId || nextItem.mediaType != item.mediaType) {
+                                item = nextItem
+                                topTitleView.text = item.title
+                                changed = true
+                            }
+                        }
+                        if (nextSeason != activeSeason) { activeSeason = nextSeason; changed = true }
+                        if (nextEpisode != activeEpisode) { activeEpisode = nextEpisode; changed = true }
+                        if (nextServer != null && nextServer != activeServerId) { activeServerId = nextServer; changed = true }
+                        if (nextDub != animeDub) { animeDub = nextDub; changed = true }
+                        if (changed) {
+                            renderServerChips()
+                            renderEpisodeControls()
+                            renderDetails()
+                            loadCurrentStream()
+                        }
+                    }
+                }
+                if (receiveCastCode != null) {
+                    castPollHandler.postDelayed(this, 1800L)
+                }
+            }
+        }
+    }
 
     private var playerHeightNormal: Int = 0
     private var isInlineFullscreen: Boolean = false
@@ -120,6 +184,19 @@ class PlayerActivity : AppCompatActivity() {
             "anime" -> StreamSources.ANIME_SERVERS.first().id
             "tv" -> StreamSources.TV_SERVERS.first().id
             else -> StreamSources.MOVIE_SERVERS.first().id
+        }
+
+        pairedCastCode = userStore.getPairedTvCode()
+        receiveCastCode = intent.getStringExtra("cast_receive_code")?.takeIf { it.length == 6 }
+        receiveCastBaseUrl = intent.getStringExtra("cast_receive_url")?.takeIf { it.isNotBlank() }
+        receiveCastVersion = intent.getIntExtra("cast_receive_version", 0)
+        if (receiveCastCode != null) {
+            activeSeason = intent.getIntExtra("cast_receive_season", 1).coerceAtLeast(1)
+            activeEpisode = intent.getIntExtra("cast_receive_episode", 1).coerceAtLeast(1)
+            intent.getStringExtra("cast_receive_server")?.takeIf { it.isNotBlank() }?.let {
+                activeServerId = it
+            }
+            animeDub = intent.getBooleanExtra("cast_receive_dub", false)
         }
 
         rootContainer = FrameLayout(this).apply {
@@ -201,6 +278,20 @@ class PlayerActivity : AppCompatActivity() {
                 updateSaveButton()
             }
         }
+        castBtn = Button(this).apply {
+            text = "Cast"
+            isAllCaps = false
+            isFocusable = true
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+            textSize = 11.5f
+            background = UiHelpers.focusableBg(UiHelpers.COLOR_SURFACE, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_BORDER)
+            setPadding(UiHelpers.dp(this@PlayerActivity, 10), 0, UiHelpers.dp(this@PlayerActivity, 10), 0)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this@PlayerActivity, 36)).apply {
+                setMargins(UiHelpers.dp(this@PlayerActivity, 6), 0, 0, 0)
+            }
+            setOnClickListener { showCastToTvSheet() }
+        }
         downloadBtn = Button(this).apply {
             text = "Download"
             isAllCaps = false
@@ -218,6 +309,7 @@ class PlayerActivity : AppCompatActivity() {
         topBar.addView(backBtn)
         topBar.addView(topTitleView)
         topBar.addView(fullscreenBtn)
+        topBar.addView(castBtn)
         topBar.addView(saveBtn)
         topBar.addView(downloadBtn)
         mainCol.addView(topBar)
@@ -348,6 +440,7 @@ class PlayerActivity : AppCompatActivity() {
         setContentView(rootContainer)
 
         setupBackHandler()
+        updateCastButton()
         updateSaveButton()
         renderServerChips()
         renderEpisodeControls()
@@ -355,6 +448,44 @@ class PlayerActivity : AppCompatActivity() {
         updateShieldCounter()
         loadCurrentStream()
         resolveMetadataOnDevice()
+        if (receiveCastCode != null && receiveCastBaseUrl != null) {
+            toggleInlineFullscreen(true)
+            castPollHandler.postDelayed(castReceiveRunnable, 1800L)
+        }
+    }
+
+    private fun updateCastButton() {
+        val code = receiveCastCode ?: pairedCastCode
+        if (code != null) {
+            castBtn.text = if (receiveCastCode != null) "RX ${code.take(3)}" else "TV ${code.take(3)}"
+            castBtn.setTextColor(Color.parseColor("#34D399"))
+            castBtn.background = UiHelpers.focusableBg(UiHelpers.COLOR_SURFACE_ALT, UiHelpers.btnRadiusDp(), this, "#10B981", 1, "#34D399", 2)
+        } else {
+            castBtn.text = "Cast"
+            castBtn.setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            castBtn.background = UiHelpers.focusableBg(UiHelpers.COLOR_SURFACE, UiHelpers.btnRadiusDp(), this, UiHelpers.COLOR_BORDER)
+        }
+    }
+
+    private fun pushCastStateIfPaired(forceReload: Boolean = false) {
+        if (receiveCastCode != null) return
+        val code = pairedCastCode ?: return
+        val base = userStore.getCastServerUrl().takeIf { it.isNotBlank() } ?: return
+        if (!forceReload && !userStore.isCastAutoSyncEnabled()) return
+        val syncKey = "$code:${item.imdbId}:$activeSeason:$activeEpisode:$activeServerId:$animeDub:${item.tmdbId.orEmpty()}:${item.malId.orEmpty()}"
+        if (!forceReload && lastSyncedCastKey == syncKey) return
+        lastSyncedCastKey = syncKey
+        val payload = JSONObject().apply {
+            put("action", if (forceReload) "reload" else "load")
+            put("media", item.toJson())
+            put("season", activeSeason)
+            put("episode", activeEpisode)
+            put("serverId", activeServerId)
+            put("dub", animeDub)
+            put("controllerName", "Android App")
+            put("nonce", System.currentTimeMillis())
+        }
+        repo.runAsync({ repo.sendCastCommand(base, code, payload) }) { _ -> }
     }
 
     private fun updateSaveButton() {
@@ -623,6 +754,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
             if (UiHelpers.isTvDevice(this)) {
                 webView.requestFocus()
             }
+            pushCastStateIfPaired(forceReload = false)
         } else {
             showMissingTmdbFallback()
         }
@@ -865,6 +997,247 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
             box.addView(row)
         }
 
+        sheet.setContentView(box)
+        sheet.show()
+    }
+
+    private fun showCastToTvSheet() {
+        val sheet = BottomSheetDialog(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor(UiHelpers.COLOR_SURFACE))
+            setPadding(UiHelpers.dp(this@PlayerActivity, 18), UiHelpers.dp(this@PlayerActivity, 18), UiHelpers.dp(this@PlayerActivity, 18), UiHelpers.dp(this@PlayerActivity, 24))
+        }
+
+        box.addView(TextView(this).apply {
+            text = UiHelpers.formatHeading("Watch on TV / Mirror Screen")
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            UiHelpers.markDotHeading(this, bold = true)
+        })
+        box.addView(TextView(this).apply {
+            text = "Mirror using Android Smart View / Chromecast, beam a captured stream directly to a TV app, or link with a 6-digit TV Receiver code."
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT_MUTED))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, UiHelpers.dp(this@PlayerActivity, 4), 0, UiHelpers.dp(this@PlayerActivity, 14))
+        })
+
+        // 1. System Wireless Display (Miracast / Smart View / Cast)
+        box.addView(Button(this).apply {
+            text = "Screen Mirror (Smart View / Chromecast)"
+            isAllCaps = false
+            isFocusable = true
+            setTextColor(Color.WHITE)
+            setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+            textSize = 13f
+            background = UiHelpers.focusableBg(UiHelpers.COLOR_ACCENT, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_ACCENT, 1, "#FFFFFF", 2)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@PlayerActivity, 44)).apply {
+                setMargins(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 10))
+            }
+            setOnClickListener {
+                sheet.dismiss()
+                val opened = runCatching {
+                    startActivity(Intent(Settings.ACTION_CAST_SETTINGS))
+                    true
+                }.getOrDefault(false)
+                if (!opened) {
+                    runCatching { startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS)) }
+                        .onFailure {
+                            Toast.makeText(this@PlayerActivity, "Open Cast / Smart View from Quick Settings.", Toast.LENGTH_SHORT).show()
+                        }
+                }
+            }
+        })
+
+        // 2. Direct Stream Cast to VLC / Web Video Caster / BubbleUPnP
+        val firstDirectStream = detectedMediaStreams.firstOrNull()
+        if (firstDirectStream != null) {
+            box.addView(Button(this).apply {
+                text = "Beam Stream to TV App (VLC / Web Video Caster)"
+                isAllCaps = false
+                isFocusable = true
+                setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+                setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+                textSize = 12.5f
+                background = UiHelpers.focusableBg(UiHelpers.COLOR_BG, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_BORDER_STRONG)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@PlayerActivity, 44)).apply {
+                    setMargins(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 10))
+                }
+                setOnClickListener {
+                    sheet.dismiss()
+                    val isHls = firstDirectStream.contains(".m3u8", ignoreCase = true)
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(Uri.parse(firstDirectStream), if (isHls) "application/x-mpegURL" else "video/*")
+                        putExtra("title", item.title)
+                    }
+                    runCatching {
+                        startActivity(Intent.createChooser(intent, "Cast stream to TV app"))
+                    }.onFailure {
+                        UiHelpers.copyToClipboard(this@PlayerActivity, "Stream URL", firstDirectStream)
+                        Toast.makeText(this@PlayerActivity, "No TV cast app found — stream URL copied.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
+        }
+
+        // 3. JioHotstar-style 6-Digit TV Code Pairing
+        val pairingSection = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiHelpers.roundedBg(UiHelpers.COLOR_BG, 8, this@PlayerActivity, UiHelpers.COLOR_BORDER)
+            setPadding(UiHelpers.dp(this@PlayerActivity, 12), UiHelpers.dp(this@PlayerActivity, 12), UiHelpers.dp(this@PlayerActivity, 12), UiHelpers.dp(this@PlayerActivity, 12))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                setMargins(0, UiHelpers.dp(this@PlayerActivity, 4), 0, 0)
+            }
+        }
+        pairingSection.addView(TextView(this).apply {
+            val activeCode = pairedCastCode
+            text = if (activeCode != null) {
+                "Paired with TV ${activeCode.substring(0, 3)} ${activeCode.substring(3)}"
+            } else {
+                "Link with 6-digit TV Code (Web / Android TV)"
+            }
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+            setPadding(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 6))
+        })
+
+        val serverUrlInput = EditText(this).apply {
+            hint = "Open Movies Web URL (e.g. https://your-site.workers.dev)"
+            setText(userStore.getCastServerUrl())
+            setHintTextColor(Color.parseColor(UiHelpers.COLOR_HINT))
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            isSingleLine = true
+            background = UiHelpers.roundedBg(UiHelpers.COLOR_SURFACE, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_BORDER)
+            setPadding(UiHelpers.dp(this@PlayerActivity, 10), UiHelpers.dp(this@PlayerActivity, 8), UiHelpers.dp(this@PlayerActivity, 10), UiHelpers.dp(this@PlayerActivity, 8))
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@PlayerActivity, 40)).apply {
+                setMargins(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 8))
+            }
+        }
+        val codeInput = EditText(this).apply {
+            hint = "6-digit TV code"
+            setText(pairedCastCode ?: "")
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setHintTextColor(Color.parseColor(UiHelpers.COLOR_HINT))
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            isSingleLine = true
+            background = UiHelpers.roundedBg(UiHelpers.COLOR_SURFACE, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_BORDER)
+            setPadding(UiHelpers.dp(this@PlayerActivity, 10), UiHelpers.dp(this@PlayerActivity, 8), UiHelpers.dp(this@PlayerActivity, 10), UiHelpers.dp(this@PlayerActivity, 8))
+            layoutParams = LinearLayout.LayoutParams(0, UiHelpers.dp(this@PlayerActivity, 40), 1f).apply {
+                setMargins(0, 0, UiHelpers.dp(this@PlayerActivity, 8), 0)
+            }
+        }
+        val statusMsg = TextView(this).apply {
+            text = ""
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT_SECONDARY))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(0, UiHelpers.dp(this@PlayerActivity, 6), 0, 0)
+        }
+        val pairRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        pairRow.addView(codeInput)
+        pairRow.addView(Button(this).apply {
+            text = "Cast to TV"
+            isAllCaps = false
+            isFocusable = true
+            setTextColor(Color.WHITE)
+            setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+            textSize = 12f
+            background = UiHelpers.focusableBg(UiHelpers.COLOR_ACCENT, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_ACCENT, 1, "#FFFFFF", 2)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, UiHelpers.dp(this@PlayerActivity, 40))
+            setOnClickListener {
+                val base = repo.normalizeCastBaseUrl(serverUrlInput.text?.toString().orEmpty())
+                val code = codeInput.text?.toString()?.filter { it.isDigit() }?.take(6).orEmpty()
+                if (base == null) {
+                    statusMsg.text = "Enter your Open Movies web URL first."
+                    return@setOnClickListener
+                }
+                if (code.length != 6) {
+                    statusMsg.text = "Enter the 6-digit code shown on your TV."
+                    return@setOnClickListener
+                }
+                userStore.setCastServerUrl(base)
+                statusMsg.text = "Sending to TV..."
+                val payload = JSONObject().apply {
+                    put("action", "load")
+                    put("media", item.toJson())
+                    put("season", activeSeason)
+                    put("episode", activeEpisode)
+                    put("serverId", activeServerId)
+                    put("dub", animeDub)
+                    put("controllerName", "Android App")
+                    put("nonce", System.currentTimeMillis())
+                }
+                repo.runAsync({ repo.sendCastCommand(base, code, payload) }) { (ok, err) ->
+                    if (ok) {
+                        pairedCastCode = code
+                        userStore.setPairedTvCode(code)
+                        lastSyncedCastKey = "$code:${item.imdbId}:$activeSeason:$activeEpisode:$activeServerId:$animeDub:${item.tmdbId.orEmpty()}:${item.malId.orEmpty()}"
+                        updateCastButton()
+                        Toast.makeText(this@PlayerActivity, "Casting to TV ${code.take(3)} ${code.takeLast(3)}", Toast.LENGTH_SHORT).show()
+                        sheet.dismiss()
+                    } else {
+                        statusMsg.text = err ?: "Could not connect to TV."
+                    }
+                }
+            }
+        })
+
+        pairingSection.addView(serverUrlInput)
+        pairingSection.addView(pairRow)
+        pairingSection.addView(statusMsg)
+
+        if (pairedCastCode != null) {
+            val remoteRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, UiHelpers.dp(this@PlayerActivity, 10), 0, 0)
+            }
+            remoteRow.addView(Button(this).apply {
+                text = "Reload TV"
+                isAllCaps = false
+                setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+                textSize = 11.5f
+                background = UiHelpers.focusableBg(UiHelpers.COLOR_SURFACE, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_BORDER)
+                layoutParams = LinearLayout.LayoutParams(0, UiHelpers.dp(this@PlayerActivity, 36), 1f).apply {
+                    setMargins(0, 0, UiHelpers.dp(this@PlayerActivity, 6), 0)
+                }
+                setOnClickListener {
+                    pushCastStateIfPaired(forceReload = true)
+                    Toast.makeText(this@PlayerActivity, "Reloaded TV stream", Toast.LENGTH_SHORT).show()
+                }
+            })
+            remoteRow.addView(Button(this).apply {
+                text = "Disconnect TV"
+                isAllCaps = false
+                setTextColor(Color.parseColor(UiHelpers.COLOR_ACCENT))
+                textSize = 11.5f
+                background = UiHelpers.focusableBg(UiHelpers.COLOR_SURFACE, UiHelpers.btnRadiusDp(), this@PlayerActivity, UiHelpers.COLOR_ACCENT)
+                layoutParams = LinearLayout.LayoutParams(0, UiHelpers.dp(this@PlayerActivity, 36), 1f)
+                setOnClickListener {
+                    val code = pairedCastCode
+                    val base = userStore.getCastServerUrl()
+                    if (code != null && base.isNotBlank()) {
+                        val payload = JSONObject().apply {
+                            put("action", "disconnect")
+                            put("controllerName", "Android App")
+                        }
+                        repo.runAsync({ repo.sendCastCommand(base, code, payload) }) { }
+                    }
+                    pairedCastCode = null
+                    lastSyncedCastKey = ""
+                    userStore.setPairedTvCode(null)
+                    updateCastButton()
+                    sheet.dismiss()
+                }
+            })
+            pairingSection.addView(remoteRow)
+        }
+
+        box.addView(pairingSection)
         sheet.setContentView(box)
         sheet.show()
     }
@@ -1245,6 +1618,8 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
     }
 
     override fun onDestroy() {
+        receiveCastCode = null
+        castPollHandler.removeCallbacksAndMessages(null)
         popupHandler.removeCallbacksAndMessages(null)
         if (!webViewCrashed) webView.destroy()
         super.onDestroy()

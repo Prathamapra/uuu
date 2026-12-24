@@ -4,6 +4,15 @@ import { buildAndroidKotlinZip } from './backend/androidKotlin';
 import { buildBlockerExtensionZip, buildBlockerUserscript } from './backend/blocker';
 import { buildAdGuardDnsMobileConfig } from './backend/dnsProfile';
 import {
+  applyCastCommand,
+  CastCommandBody,
+  createCastSession,
+  deleteCastSession,
+  ensureCastTable,
+  getCastSession,
+  isValidCastCode,
+} from './backend/cast';
+import {
   fetchImdbSuggestions,
   fetchLiveCatalog,
   fetchMovieDetailsById,
@@ -35,6 +44,7 @@ async function ensureD1Schema(db: D1Database): Promise<void> {
         )`
       )
       .run();
+    await ensureCastTable(db);
     d1SchemaReady = true;
   } catch (err) {
     console.error('D1 schema init error:', err);
@@ -570,6 +580,58 @@ app.get('/api/android.apk', async (c) => {
   }
 
   return c.redirect(ghRelease.releaseUrl || GITHUB_RELEASES_PAGE, 302);
+});
+
+app.post('/api/cast/sessions', async (c) => {
+  const session = await createCastSession(c.env?.DB);
+  c.header('Cache-Control', 'no-store');
+  return c.json({ code: session.code, session }, 201);
+});
+
+app.get('/api/cast/sessions/:code', async (c) => {
+  const code = (c.req.param('code') || '').replace(/\D+/g, '').slice(0, 6);
+  c.header('Cache-Control', 'no-store');
+  if (!isValidCastCode(code)) {
+    return c.json({ error: 'Invalid 6-digit TV code.' }, 400);
+  }
+  const session = await getCastSession(c.env?.DB, code);
+  if (!session) {
+    return c.json({ error: 'TV code not found or expired.' }, 404);
+  }
+  const sinceRaw = c.req.query('since');
+  const since = sinceRaw !== undefined ? Number(sinceRaw) : NaN;
+  if (Number.isFinite(since) && since === session.version) {
+    return c.json({
+      unchanged: true,
+      version: session.version,
+      connected: session.connected,
+      expiresAt: session.expiresAt,
+    });
+  }
+  return c.json({ unchanged: false, session });
+});
+
+app.post('/api/cast/sessions/:code/command', async (c) => {
+  const code = (c.req.param('code') || '').replace(/\D+/g, '').slice(0, 6);
+  c.header('Cache-Control', 'no-store');
+  let body: CastCommandBody = {};
+  try {
+    body = (await c.req.json()) as CastCommandBody;
+  } catch {
+    return c.json({ error: 'Invalid JSON request body.' }, 400);
+  }
+  const result = await applyCastCommand(c.env?.DB, code, body);
+  if (!result.ok || !result.session) {
+    return c.json({ error: result.error || 'Could not update TV session.' }, result.status || 400);
+  }
+  return c.json({ session: result.session });
+});
+
+app.delete('/api/cast/sessions/:code', async (c) => {
+  const code = (c.req.param('code') || '').replace(/\D+/g, '').slice(0, 6);
+  c.header('Cache-Control', 'no-store');
+  await deleteCastSession(c.env?.DB, code);
+  return c.json({ ok: true });
 });
 
 export default app;
