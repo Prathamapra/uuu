@@ -30,7 +30,9 @@ import {
 import { Movie } from '../types/movie';
 import {
   CastRemoteCommand,
+  PREFERRED_LANGUAGES,
   formatTvCode,
+  getLanguageLabel,
   sendTvCastCommand,
   toCastMediaPayload,
 } from '../utils/castClient';
@@ -49,6 +51,8 @@ interface CastToTvModalProps {
   isTv: boolean;
   isAnime: boolean;
   animeDub: boolean;
+  preferredLanguage: string;
+  onSelectLanguage: (lang: string) => void;
   activeServerId: string;
   sources: StreamSourceOption[];
   pairedCode: string | null;
@@ -77,6 +81,8 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
   isTv,
   isAnime,
   animeDub,
+  preferredLanguage,
+  onSelectLanguage,
   activeServerId,
   sources,
   pairedCode,
@@ -139,6 +145,7 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
         episode,
         serverId: activeServerId,
         dub: animeDub,
+        language: preferredLanguage,
         controllerName: 'Web Player',
       });
       onPaired(clean);
@@ -163,6 +170,7 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
         episode,
         serverId: activeServerId,
         dub: animeDub,
+        language: preferredLanguage,
         controllerName: 'Web Player',
       });
       setStatusMsg(`Sent "${movie.title}" to TV.`);
@@ -523,16 +531,41 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
                   </div>
                   <div className="flex-1 flex flex-col gap-2">
                     <p className="text-[11px] text-[var(--om-text-muted)] leading-snug">
-                      Move the TV cursor and click inside any player, or use quick actions:
+                      Move cursor over a language menu, scroll ▲/▼, then tap OK:
                     </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleRemote('scroll_up', 'Scroll Up')}
+                        className="inline-flex items-center justify-center gap-1 rounded-md border border-[var(--om-border)] bg-[var(--om-bg)] px-2.5 py-2 text-[11px] font-semibold text-[var(--om-text)] hover:border-[var(--om-border-strong)] active:scale-95"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                        Scroll Up
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemote('scroll_down', 'Scroll Down')}
+                        className="inline-flex items-center justify-center gap-1 rounded-md border border-[var(--om-border)] bg-[var(--om-bg)] px-2.5 py-2 text-[11px] font-semibold text-[var(--om-text)] hover:border-[var(--om-border-strong)] active:scale-95"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                        Scroll Down
+                      </button>
+                    </div>
                     <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleRemote('scroll_mode_toggle', 'Scroll Mode')}
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-300 hover:border-amber-400"
+                      >
+                        Scroll Mode
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleRemote('tap_center', 'Tap Center')}
                         className="inline-flex items-center gap-1 rounded-md border border-[var(--om-border)] bg-[var(--om-bg)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--om-text-secondary)] hover:text-[var(--om-text)]"
                       >
                         <Target className="w-3 h-3" />
-                        Tap Center
+                        Tap Ctr
                       </button>
                       <button
                         type="button"
@@ -544,6 +577,40 @@ export const CastToTvModal: React.FC<CastToTvModalProps> = ({
                       </button>
                     </div>
                   </div>
+                </div>
+
+                {/* Preferred Language (Mobile → TV sync) */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-mono text-[11px] text-[var(--om-text-muted)]">
+                      Audio language (syncs to TV)
+                    </p>
+                    <span className="font-mono text-[11px] text-emerald-300">
+                      {getLanguageLabel(preferredLanguage)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                    {PREFERRED_LANGUAGES.map((lang) => (
+                      <button
+                        key={lang.code}
+                        type="button"
+                        onClick={() => {
+                          onSelectLanguage(lang.code);
+                          setStatusMsg(`Preferred language set to ${lang.label} (synced to TV).`);
+                        }}
+                        className={`rounded-md px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          lang.code === preferredLanguage
+                            ? 'bg-emerald-600 text-white'
+                            : 'border border-[var(--om-border)] bg-[var(--om-surface)] text-[var(--om-text-secondary)] hover:text-[var(--om-text)]'
+                        }`}
+                      >
+                        {lang.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[10.5px] text-[var(--om-text-dim)] leading-snug">
+                    Applies automatically on supported servers and tracks. For servers with an internal audio menu, use Cursor + Scroll Up/Down above.
+                  </p>
                 </div>
 
                 {/* Live Sync & Actions */}

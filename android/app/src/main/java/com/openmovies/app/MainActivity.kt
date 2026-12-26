@@ -1889,6 +1889,7 @@ class MainActivity : AppCompatActivity() {
                                 putExtra("cast_receive_episode", session.optInt("episode", 1))
                                 putExtra("cast_receive_server", session.optString("serverId"))
                                 putExtra("cast_receive_dub", session.optBoolean("dub", false))
+                                putExtra("cast_receive_language", session.optString("language", "auto"))
                             })
                             return@runAsync
                         } else if (connected) {

@@ -21,6 +21,11 @@ export type CastRemoteCommand =
   | 'vol_up'
   | 'fullscreen'
   | 'cursor_toggle'
+  | 'scroll_mode_toggle'
+  | 'scroll_up'
+  | 'scroll_down'
+  | 'scroll_left'
+  | 'scroll_right'
   | 'dpad_up'
   | 'dpad_down'
   | 'dpad_left'
@@ -41,6 +46,11 @@ const ALLOWED_REMOTE_COMMANDS = new Set<string>([
   'vol_up',
   'fullscreen',
   'cursor_toggle',
+  'scroll_mode_toggle',
+  'scroll_up',
+  'scroll_down',
+  'scroll_left',
+  'scroll_right',
   'dpad_up',
   'dpad_down',
   'dpad_left',
@@ -62,6 +72,7 @@ export interface CastSession {
   episode: number;
   serverId?: string;
   dub: boolean;
+  language?: string;
   remoteCommand?: CastRemoteCommand;
   remoteDelta?: number;
   nonce: number;
@@ -76,6 +87,7 @@ export interface CastCommandBody {
   episode?: unknown;
   serverId?: unknown;
   dub?: unknown;
+  language?: unknown;
   remoteCommand?: unknown;
   remoteDelta?: unknown;
   controllerName?: unknown;
@@ -367,6 +379,10 @@ export async function applyCastCommand(
 
   const serverId =
     body.serverId !== undefined ? sanitizeShortText(body.serverId, 40) : existing.serverId;
+  const language =
+    body.language !== undefined
+      ? sanitizeShortText(body.language, 16)?.toLowerCase()
+      : existing.language;
 
   const next: CastSession = {
     ...existing,
@@ -379,6 +395,7 @@ export async function applyCastCommand(
     episode: body.episode !== undefined ? normalizePositiveInt(body.episode, existing.episode) : existing.episode,
     serverId,
     dub: typeof body.dub === 'boolean' ? body.dub : existing.dub,
+    language,
     nonce: typeof body.nonce === 'number' ? body.nonce : Date.now(),
     updatedAt: now,
     expiresAt: now + SESSION_TTL_SECONDS,

@@ -3,8 +3,55 @@ import type { Movie } from '../types/movie';
 
 const PAIRED_CODE_KEY = 'openmovies_cast_code_v1';
 const AUTO_SYNC_KEY = 'openmovies_cast_autosync_v1';
+const PREFERRED_LANG_KEY = 'openmovies_pref_lang_v1';
 
 export type { CastMediaPayload, CastRemoteCommand, CastSession };
+
+export interface LanguageOption {
+  code: string;
+  label: string;
+}
+
+export const PREFERRED_LANGUAGES: LanguageOption[] = [
+  { code: 'auto', label: 'Auto' },
+  { code: 'en', label: 'English' },
+  { code: 'hi', label: 'Hindi' },
+  { code: 'ta', label: 'Tamil' },
+  { code: 'te', label: 'Telugu' },
+  { code: 'ml', label: 'Malayalam' },
+  { code: 'kn', label: 'Kannada' },
+  { code: 'bn', label: 'Bengali' },
+  { code: 'ja', label: 'Japanese' },
+  { code: 'ko', label: 'Korean' },
+  { code: 'es', label: 'Spanish' },
+  { code: 'fr', label: 'French' },
+];
+
+export function getLanguageLabel(code?: string): string {
+  const clean = (code || 'auto').toLowerCase();
+  return PREFERRED_LANGUAGES.find((l) => l.code === clean)?.label || 'Auto';
+}
+
+export function readPreferredLanguage(): string {
+  try {
+    const val = (localStorage.getItem(PREFERRED_LANG_KEY) || 'auto').trim().toLowerCase();
+    return PREFERRED_LANGUAGES.some((l) => l.code === val) ? val : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+export function writePreferredLanguage(code: string): void {
+  try {
+    const clean = (code || 'auto').trim().toLowerCase();
+    localStorage.setItem(
+      PREFERRED_LANG_KEY,
+      PREFERRED_LANGUAGES.some((l) => l.code === clean) ? clean : 'auto'
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function readPairedTvCode(): string | null {
   try {
@@ -116,6 +163,7 @@ export async function sendTvCastCommand(
     episode?: number;
     serverId?: string;
     dub?: boolean;
+    language?: string;
     remoteCommand?: CastRemoteCommand;
     remoteDelta?: number;
     controllerName?: string;

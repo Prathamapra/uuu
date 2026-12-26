@@ -172,6 +172,18 @@ export const TvReceiverPage: React.FC<TvReceiverPageProps> = ({ onExit }) => {
           showRemoteToast('Mute');
           break;
         }
+        case 'scroll_up':
+        case 'scroll_down': {
+          const dir = cmd === 'scroll_up' ? -240 : 240;
+          try {
+            window.scrollBy({ top: dir, behavior: 'smooth' });
+            frame?.contentWindow?.scrollBy({ top: dir, behavior: 'smooth' });
+          } catch {
+            // Cross-origin frame blocks direct scrolling in browsers
+          }
+          showRemoteToast(cmd === 'scroll_up' ? 'Scroll Up · Use Android TV app for iframe menus' : 'Scroll Down · Use Android TV app for iframe menus');
+          break;
+        }
         default:
           showRemoteToast('Use Android TV app for cursor & volume');
           break;
@@ -334,6 +346,7 @@ export const TvReceiverPage: React.FC<TvReceiverPageProps> = ({ onExit }) => {
             tmdbId: activeMedia.tmdbId,
             title: activeMedia.title,
             poster,
+            lang: session?.language,
           },
           s,
           e
@@ -344,6 +357,7 @@ export const TvReceiverPage: React.FC<TvReceiverPageProps> = ({ onExit }) => {
             tmdbId: activeMedia.tmdbId,
             title: activeMedia.title,
             poster,
+            lang: session?.language,
           },
           s,
           e
@@ -360,15 +374,17 @@ export const TvReceiverPage: React.FC<TvReceiverPageProps> = ({ onExit }) => {
         tmdbId: activeMedia.tmdbId,
         title: activeMedia.title,
         poster,
+        lang: session?.language,
       }) ||
       MOVIE_STREAM_SOURCES[2].getUrl({
         imdbId: activeMedia.imdbId,
         tmdbId: activeMedia.tmdbId,
         title: activeMedia.title,
         poster,
+        lang: session?.language,
       });
     return { label: src.label, serverId: src.id, url };
-  }, [activeMedia, session?.season, session?.episode, session?.serverId, session?.dub, resolvedMalId]);
+  }, [activeMedia, session?.season, session?.episode, session?.serverId, session?.dub, session?.language, resolvedMalId]);
 
   const handleToggleFullscreen = () => {
     if (document.fullscreenElement) {

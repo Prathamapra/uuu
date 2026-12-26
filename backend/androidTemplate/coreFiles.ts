@@ -722,7 +722,22 @@ class UserStore(context: Context) {
         private const val KEY_CAST_SERVER_URL = "cast_server_url_v1"
         private const val KEY_CAST_PAIRED_CODE = "cast_paired_code_v1"
         private const val KEY_CAST_AUTO_SYNC = "cast_auto_sync_v1"
+        private const val KEY_PREFERRED_LANG = "preferred_lang_v1"
         const val DEFAULT_CAST_SERVER_URL = "https://openmovies.thamapra.workers.dev"
+        val PREFERRED_LANGUAGES: List<Pair<String, String>> = listOf(
+            "auto" to "Auto",
+            "en" to "English",
+            "hi" to "Hindi",
+            "ta" to "Tamil",
+            "te" to "Telugu",
+            "ml" to "Malayalam",
+            "kn" to "Kannada",
+            "bn" to "Bengali",
+            "ja" to "Japanese",
+            "ko" to "Korean",
+            "es" to "Spanish",
+            "fr" to "French"
+        )
     }
 
     fun getWatchlist(): List<MediaItem> =
@@ -802,6 +817,22 @@ class UserStore(context: Context) {
 
     fun setCastAutoSyncEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_CAST_AUTO_SYNC, enabled).apply()
+    }
+
+    fun getPreferredLanguage(): String {
+        val raw = (prefs.getString(KEY_PREFERRED_LANG, "auto") ?: "auto").trim().lowercase()
+        return if (PREFERRED_LANGUAGES.any { it.first == raw }) raw else "auto"
+    }
+
+    fun setPreferredLanguage(code: String) {
+        val clean = code.trim().lowercase()
+        val safe = if (PREFERRED_LANGUAGES.any { it.first == clean }) clean else "auto"
+        prefs.edit().putString(KEY_PREFERRED_LANG, safe).apply()
+    }
+
+    fun getLanguageLabel(code: String? = null): String {
+        val target = (code ?: getPreferredLanguage()).trim().lowercase()
+        return PREFERRED_LANGUAGES.firstOrNull { it.first == target }?.second ?: "Auto"
     }
 }
 `;
@@ -884,7 +915,12 @@ object StreamSources {
         return builder.build().toString()
     }
 
-    fun getMovieEmbedUrl(serverId: String, item: MediaItem): String? {
+    private fun normalizeApiPlayerLang(lang: String?): String {
+        val clean = (lang ?: "").trim().lowercase()
+        return if (clean.isEmpty() || clean == "auto" || !clean.all { it in 'a'..'z' } || clean.length > 5) "en" else clean
+    }
+
+    fun getMovieEmbedUrl(serverId: String, item: MediaItem, lang: String = "auto"): String? {
         val tmdbId = item.tmdbId?.takeIf { it.isNotBlank() }
         val imdbId = item.imdbId
         val poster = item.backdropUrl ?: item.posterUrl
@@ -898,7 +934,7 @@ object StreamSources {
                 else -> null
             }
             "apiplayer-movie" -> tmdbId?.let {
-                "https://apiplayer.ru/embed/movie/\${Uri.encode(it)}?autoplay=1&lang=en"
+                "https://apiplayer.ru/embed/movie/\${Uri.encode(it)}?autoplay=1&lang=\${Uri.encode(normalizeApiPlayerLang(lang))}"
             }
             "2embed" -> pickImdbOrTmdb(imdbId, tmdbId)?.let {
                 "https://vidcore.io/movie/\${Uri.encode(it)}?autoplay=true"
@@ -922,7 +958,7 @@ object StreamSources {
         }
     }
 
-    fun getTvEmbedUrl(serverId: String, item: MediaItem, season: Int, episode: Int): String? {
+    fun getTvEmbedUrl(serverId: String, item: MediaItem, season: Int, episode: Int, lang: String = "auto"): String? {
         val tmdbId = item.tmdbId?.takeIf { it.isNotBlank() }
         val imdbId = item.imdbId
         val poster = item.backdropUrl ?: item.posterUrl
@@ -936,7 +972,7 @@ object StreamSources {
                 else -> null
             }
             "apiplayer-tv" -> tmdbId?.let {
-                "https://apiplayer.ru/embed/tv/\${Uri.encode(it)}/\$season/\$episode?autoplay=1&lang=en"
+                "https://apiplayer.ru/embed/tv/\${Uri.encode(it)}/\$season/\$episode?autoplay=1&lang=\${Uri.encode(normalizeApiPlayerLang(lang))}"
             }
             "111movies-tv" -> pickImdbOrTmdb(imdbId, tmdbId)?.let {
                 "https://111movies.net/tv/\${Uri.encode(it)}/\$season/\$episode"

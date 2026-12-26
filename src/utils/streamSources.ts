@@ -13,6 +13,7 @@ export interface MovieStreamSource {
     tmdbId?: string;
     title?: string;
     poster?: string;
+    lang?: string;
   }) => string | null;
 }
 
@@ -21,7 +22,7 @@ export interface TvStreamSource {
   label: string;
   requiresTmdb?: boolean;
   getUrl: (
-    ids: { imdbId: string; tmdbId?: string; title?: string; poster?: string },
+    ids: { imdbId: string; tmdbId?: string; title?: string; poster?: string; lang?: string },
     season: number,
     episode: number
   ) => string | null;
@@ -43,6 +44,12 @@ export const VIDRIFT_ORIGIN = 'https://embed.vidrift.net';
 const pickImdbOrTmdb = (imdbId: string, tmdbId?: string): string | null => {
   if (/^tt\d+$/i.test(imdbId)) return imdbId;
   return tmdbId || null;
+};
+
+const normalizeApiPlayerLang = (lang?: string): string => {
+  const clean = (lang || '').trim().toLowerCase();
+  if (!clean || clean === 'auto' || !/^[a-z]{2,5}$/.test(clean)) return 'en';
+  return clean;
 };
 
 export const buildVidriftUrl = (path: string, opts: VidriftBuildOpts = {}): string => {
@@ -79,9 +86,9 @@ export const MOVIE_STREAM_SOURCES: MovieStreamSource[] = [
     id: 'apiplayer-movie',
     label: 'Server 2 · ApiPlayer',
     requiresTmdb: true,
-    getUrl: ({ tmdbId }) =>
+    getUrl: ({ tmdbId, lang }) =>
       tmdbId
-        ? `https://apiplayer.ru/embed/movie/${encodeURIComponent(tmdbId)}?autoplay=1&lang=en`
+        ? `https://apiplayer.ru/embed/movie/${encodeURIComponent(tmdbId)}?autoplay=1&lang=${encodeURIComponent(normalizeApiPlayerLang(lang))}`
         : null,
   },
   {
@@ -156,9 +163,9 @@ export const TV_STREAM_SOURCES: TvStreamSource[] = [
     id: 'apiplayer-tv',
     label: 'Server 2 · ApiPlayer',
     requiresTmdb: true,
-    getUrl: ({ tmdbId }, s, e) =>
+    getUrl: ({ tmdbId, lang }, s, e) =>
       tmdbId
-        ? `https://apiplayer.ru/embed/tv/${encodeURIComponent(tmdbId)}/${s}/${e}?autoplay=1&lang=en`
+        ? `https://apiplayer.ru/embed/tv/${encodeURIComponent(tmdbId)}/${s}/${e}?autoplay=1&lang=${encodeURIComponent(normalizeApiPlayerLang(lang))}`
         : null,
   },
   {

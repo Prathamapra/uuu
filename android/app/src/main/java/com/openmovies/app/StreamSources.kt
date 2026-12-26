@@ -74,7 +74,12 @@ object StreamSources {
         return builder.build().toString()
     }
 
-    fun getMovieEmbedUrl(serverId: String, item: MediaItem): String? {
+    private fun normalizeApiPlayerLang(lang: String?): String {
+        val clean = (lang ?: "").trim().lowercase()
+        return if (clean.isEmpty() || clean == "auto" || !clean.all { it in 'a'..'z' } || clean.length > 5) "en" else clean
+    }
+
+    fun getMovieEmbedUrl(serverId: String, item: MediaItem, lang: String = "auto"): String? {
         val tmdbId = item.tmdbId?.takeIf { it.isNotBlank() }
         val imdbId = item.imdbId
         val poster = item.backdropUrl ?: item.posterUrl
@@ -88,7 +93,7 @@ object StreamSources {
                 else -> null
             }
             "apiplayer-movie" -> tmdbId?.let {
-                "https://apiplayer.ru/embed/movie/${Uri.encode(it)}?autoplay=1&lang=en"
+                "https://apiplayer.ru/embed/movie/${Uri.encode(it)}?autoplay=1&lang=${Uri.encode(normalizeApiPlayerLang(lang))}"
             }
             "2embed" -> pickImdbOrTmdb(imdbId, tmdbId)?.let {
                 "https://vidcore.io/movie/${Uri.encode(it)}?autoplay=true"
@@ -112,7 +117,7 @@ object StreamSources {
         }
     }
 
-    fun getTvEmbedUrl(serverId: String, item: MediaItem, season: Int, episode: Int): String? {
+    fun getTvEmbedUrl(serverId: String, item: MediaItem, season: Int, episode: Int, lang: String = "auto"): String? {
         val tmdbId = item.tmdbId?.takeIf { it.isNotBlank() }
         val imdbId = item.imdbId
         val poster = item.backdropUrl ?: item.posterUrl
@@ -126,7 +131,7 @@ object StreamSources {
                 else -> null
             }
             "apiplayer-tv" -> tmdbId?.let {
-                "https://apiplayer.ru/embed/tv/${Uri.encode(it)}/$season/$episode?autoplay=1&lang=en"
+                "https://apiplayer.ru/embed/tv/${Uri.encode(it)}/$season/$episode?autoplay=1&lang=${Uri.encode(normalizeApiPlayerLang(lang))}"
             }
             "111movies-tv" -> pickImdbOrTmdb(imdbId, tmdbId)?.let {
                 "https://111movies.net/tv/${Uri.encode(it)}/$season/$episode"

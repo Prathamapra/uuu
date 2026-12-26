@@ -36,10 +36,12 @@ import {
   formatTvCode,
   readCastAutoSync,
   readPairedTvCode,
+  readPreferredLanguage,
   sendTvCastCommand,
   toCastMediaPayload,
   writeCastAutoSync,
   writePairedTvCode,
+  writePreferredLanguage,
 } from '../utils/castClient';
 
 interface TheaterPlayerProps {
@@ -119,6 +121,9 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
     null
   );
   const [animeDub, setAnimeDub] = useState<boolean>(false);
+  const [preferredLanguage, setPreferredLanguage] = useState<string>(() =>
+    readPreferredLanguage()
+  );
   const [animeTmdbMapping, setAnimeTmdbMapping] = useState<AnimeTmdbMapping | null>(null);
   const [vidriftResolvedTarget, setVidriftResolvedTarget] = useState<{
     tmdbId: string;
@@ -416,6 +421,7 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
             tmdbId: enrichedMovie.tmdbId,
             title: enrichedMovie.title,
             poster: embedPoster,
+            lang: preferredLanguage,
           },
           season,
           episode
@@ -425,6 +431,7 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
           tmdbId: enrichedMovie.tmdbId,
           title: enrichedMovie.title,
           poster: embedPoster,
+          lang: preferredLanguage,
         });
 
   const vidriftDownloadUrl: string | null = isAnime
@@ -713,7 +720,7 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
       ...enrichedMovie,
       malId: enrichedMovie.malId || animeTmdbMapping?.malId,
     };
-    const key = `${pairedTvCode}:${syncPayload.imdbId}:${displaySeason}:${displayEpisode}:${activeSourceId}:${animeDub ? 'dub' : 'sub'}:${syncPayload.tmdbId || ''}:${syncPayload.malId || ''}`;
+    const key = `${pairedTvCode}:${syncPayload.imdbId}:${displaySeason}:${displayEpisode}:${activeSourceId}:${animeDub ? 'dub' : 'sub'}:${preferredLanguage}:${syncPayload.tmdbId || ''}:${syncPayload.malId || ''}`;
     if (lastCastKeyRef.current === key) return;
     const timer = window.setTimeout(() => {
       lastCastKeyRef.current = key;
@@ -724,6 +731,7 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
         episode: displayEpisode,
         serverId: activeSourceId,
         dub: animeDub,
+        language: preferredLanguage,
         controllerName: 'Web Player',
       }).catch(() => {
         // Leave pairing untouched on transient network glitches
@@ -739,6 +747,7 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
     displayEpisode,
     activeSourceId,
     animeDub,
+    preferredLanguage,
   ]);
 
   return (
@@ -1608,6 +1617,11 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
         isTv={isTv}
         isAnime={isAnime}
         animeDub={animeDub}
+        preferredLanguage={preferredLanguage}
+        onSelectLanguage={(lang) => {
+          setPreferredLanguage(lang);
+          writePreferredLanguage(lang);
+        }}
         activeServerId={activeSourceId}
         sources={sourcesList.map((s) => ({ id: s.id, label: s.label }))}
         pairedCode={pairedTvCode}
@@ -1618,7 +1632,7 @@ export const TheaterPlayer: React.FC<TheaterPlayerProps> = ({
         }}
         onPaired={(code) => {
           setPairedTvCode(code);
-          lastCastKeyRef.current = `${code}:${enrichedMovie.imdbId}:${displaySeason}:${displayEpisode}:${activeSourceId}:${animeDub ? 'dub' : 'sub'}:${enrichedMovie.tmdbId || ''}:${enrichedMovie.malId || animeTmdbMapping?.malId || ''}`;
+          lastCastKeyRef.current = `${code}:${enrichedMovie.imdbId}:${displaySeason}:${displayEpisode}:${activeSourceId}:${animeDub ? 'dub' : 'sub'}:${preferredLanguage}:${enrichedMovie.tmdbId || ''}:${enrichedMovie.malId || animeTmdbMapping?.malId || ''}`;
         }}
         onDisconnected={() => {
           setPairedTvCode(null);

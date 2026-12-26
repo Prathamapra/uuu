@@ -97,11 +97,14 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var tvHudOverlay: LinearLayout
     private lateinit var tvHudPlayBtn: Button
     private lateinit var tvHudCursorBtn: Button
+    private lateinit var tvHudScrollBtn: Button
     private lateinit var tvHudEpBtn: Button
     private lateinit var tvToastView: TextView
     private lateinit var tvCursorView: View
 
+    private var preferredLanguage: String = "auto"
     private var cursorModeEnabled: Boolean = false
+    private var scrollModeEnabled: Boolean = false
     private var cursorX: Float = 0f
     private var cursorY: Float = 0f
     private var lastCursorMoveAt: Long = 0L
@@ -153,6 +156,7 @@ class PlayerActivity : AppCompatActivity() {
                         val nextEpisode = session.optInt("episode", activeEpisode).coerceAtLeast(1)
                         val nextServer = session.optString("serverId").takeIf { it.isNotBlank() }
                         val nextDub = session.optBoolean("dub", animeDub)
+                        val nextLang = session.optString("language").takeIf { it.isNotBlank() }?.lowercase()
                         var changed = false
                         if (nextMediaObj != null && nextMediaObj.optString("imdbId").isNotBlank()) {
                             val nextItem = MediaItem.fromJson(nextMediaObj)
@@ -166,6 +170,12 @@ class PlayerActivity : AppCompatActivity() {
                         if (nextEpisode != activeEpisode) { activeEpisode = nextEpisode; changed = true }
                         if (nextServer != null && nextServer != activeServerId) { activeServerId = nextServer; changed = true }
                         if (nextDub != animeDub) { animeDub = nextDub; changed = true }
+                        if (nextLang != null && nextLang != preferredLanguage) {
+                            preferredLanguage = nextLang
+                            userStore.setPreferredLanguage(nextLang)
+                            showTvToast("Language: ${userStore.getLanguageLabel(nextLang)}")
+                            changed = true
+                        }
                         if (changed) {
                             renderServerChips()
                             renderEpisodeControls()
@@ -219,6 +229,7 @@ class PlayerActivity : AppCompatActivity() {
             else -> StreamSources.MOVIE_SERVERS.first().id
         }
 
+        preferredLanguage = userStore.getPreferredLanguage()
         pairedCastCode = userStore.getPairedTvCode()
         receiveCastCode = intent.getStringExtra("cast_receive_code")?.takeIf { it.length == 6 }
         receiveCastBaseUrl = intent.getStringExtra("cast_receive_url")?.takeIf { it.isNotBlank() }
@@ -230,6 +241,10 @@ class PlayerActivity : AppCompatActivity() {
                 activeServerId = it
             }
             animeDub = intent.getBooleanExtra("cast_receive_dub", false)
+            intent.getStringExtra("cast_receive_language")?.takeIf { it.isNotBlank() }?.let {
+                preferredLanguage = it.lowercase()
+                userStore.setPreferredLanguage(preferredLanguage)
+            }
         }
 
         rootContainer = FrameLayout(this).apply {
@@ -605,8 +620,12 @@ class PlayerActivity : AppCompatActivity() {
         val fwdBtn = makeHudBtn("+10s") { seekRelativeSmart(10) }
         val muteBtn = makeHudBtn("Mute") { toggleMuteSmart() }
         val srvBtn = makeHudBtn("Server") { hideTvHud(); showServerPickerDialog() }
+        val langBtn = makeHudBtn("Lang") { hideTvHud(); showLanguagePickerDialog() }
         tvHudEpBtn = makeHudBtn("Ep") { hideTvHud(); showEpisodePickerDialog() }
         tvHudCursorBtn = makeHudBtn("Cursor") { toggleCursorMode() }
+        tvHudScrollBtn = makeHudBtn("Scroll") { toggleScrollMode() }
+        val scrUpBtn = makeHudBtn("Scr ▲") { scrollUnderCursor(dirY = -1) }
+        val scrDownBtn = makeHudBtn("Scr ▼") { scrollUnderCursor(dirY = 1) }
         val reloadBtn = makeHudBtn("Reload") { showTvToast("Reloading..."); loadCurrentStream() }
         val exitBtn = makeHudBtn("Exit") {
             hideTvHud()
@@ -626,8 +645,12 @@ class PlayerActivity : AppCompatActivity() {
         hudScrollRow.addView(fwdBtn)
         hudScrollRow.addView(muteBtn)
         hudScrollRow.addView(srvBtn)
+        hudScrollRow.addView(langBtn)
         hudScrollRow.addView(tvHudEpBtn)
         hudScrollRow.addView(tvHudCursorBtn)
+        hudScrollRow.addView(tvHudScrollBtn)
+        hudScrollRow.addView(scrUpBtn)
+        hudScrollRow.addView(scrDownBtn)
         hudScrollRow.addView(reloadBtn)
         hudScrollRow.addView(exitBtn)
         tvHudOverlay.addView(HorizontalScrollView(this).apply {
@@ -710,11 +733,26 @@ class PlayerActivity : AppCompatActivity() {
             tvHudCursorBtn.text = if (cursorModeEnabled) "Cursor ON" else "Cursor"
             tvHudCursorBtn.setTextColor(if (cursorModeEnabled) Color.parseColor("#34D399") else Color.WHITE)
         }
+        if (::tvHudScrollBtn.isInitialized) {
+            tvHudScrollBtn.text = if (scrollModeEnabled) "Scroll ON" else "Scroll"
+            tvHudScrollBtn.setTextColor(if (scrollModeEnabled) Color.parseColor("#FBBF24") else Color.WHITE)
+        }
+        if (::tvCursorView.isInitialized) {
+            val strokeHex = if (scrollModeEnabled) "#F59E0B" else "#10B981"
+            tvCursorView.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#E6FFFFFF"))
+                setStroke(UiHelpers.dp(this@PlayerActivity, 2), Color.parseColor(strokeHex))
+            }
+        }
     }
 
     private fun toggleCursorMode(forceState: Boolean? = null) {
         val next = forceState ?: !cursorModeEnabled
         cursorModeEnabled = next
+        if (!next) {
+            scrollModeEnabled = false
+        }
         if (next) {
             hideTvHud()
             if (cursorX <= 0f || cursorY <= 0f) {
@@ -724,10 +762,30 @@ class PlayerActivity : AppCompatActivity() {
             applyCursorPosition()
             tvCursorView.visibility = View.VISIBLE
             tvCursorView.bringToFront()
-            showTvToast("Cursor ON · Arrows Move · OK Click · Back Off")
+            showTvToast("Cursor ON · Arrows Move · OK Click · Ch± Scroll · Back Off")
         } else {
             tvCursorView.visibility = View.GONE
             showTvToast("Cursor OFF")
+        }
+        updateCursorButton()
+    }
+
+    private fun toggleScrollMode(forceState: Boolean? = null) {
+        val next = forceState ?: !scrollModeEnabled
+        scrollModeEnabled = next
+        if (next) {
+            hideTvHud()
+            cursorModeEnabled = true
+            if (cursorX <= 0f || cursorY <= 0f) {
+                cursorX = (rootContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) / 2f
+                cursorY = (rootContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels) / 2f
+            }
+            applyCursorPosition()
+            tvCursorView.visibility = View.VISIBLE
+            tvCursorView.bringToFront()
+            showTvToast("Scroll ON · Arrows Scroll List · OK Click · Back Off")
+        } else {
+            showTvToast(if (cursorModeEnabled) "Scroll OFF · Cursor Move Mode" else "Scroll OFF")
         }
         updateCursorButton()
     }
@@ -783,6 +841,72 @@ class PlayerActivity : AppCompatActivity() {
             targetView.dispatchTouchEvent(up)
             up.recycle()
         }, 45L)
+    }
+
+    private fun dispatchScrollAtRoot(rootX: Float, rootY: Float, dirX: Int, dirY: Int) {
+        if (webViewCrashed) return
+        val targetView: View = fullscreenContainer ?: webView
+        val rootLoc = IntArray(2)
+        val targetLoc = IntArray(2)
+        rootContainer.getLocationOnScreen(rootLoc)
+        targetView.getLocationOnScreen(targetLoc)
+        val maxW = (targetView.width - 10).coerceAtLeast(10).toFloat()
+        val maxH = (targetView.height - 10).coerceAtLeast(10).toFloat()
+        val startX = (rootX + rootLoc[0] - targetLoc[0]).coerceIn(10f, maxW)
+        val startY = (rootY + rootLoc[1] - targetLoc[1]).coerceIn(10f, maxH)
+
+        // Finger drags opposite of scroll direction (drag up to scroll list down)
+        val totalDragPx = UiHelpers.dp(this, 200).toFloat()
+        val steps = 8
+        val stepDx = (-dirX * totalDragPx) / steps
+        val stepDy = (-dirY * totalDragPx) / steps
+
+        val downTime = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(downTime, downTime, MotionEvent.ACTION_DOWN, startX, startY, 0).apply {
+            source = InputDevice.SOURCE_TOUCHSCREEN
+        }
+        targetView.dispatchTouchEvent(down)
+        down.recycle()
+
+        var curX = startX
+        var curY = startY
+        for (i in 1..steps) {
+            val delay = i * 18L
+            val nextX = (startX + stepDx * i).coerceIn(4f, maxW)
+            val nextY = (startY + stepDy * i).coerceIn(4f, maxH)
+            curX = nextX
+            curY = nextY
+            val isLast = (i == steps)
+            hudHandler.postDelayed({
+                val move = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, nextX, nextY, 0).apply {
+                    source = InputDevice.SOURCE_TOUCHSCREEN
+                }
+                targetView.dispatchTouchEvent(move)
+                move.recycle()
+                if (isLast) {
+                    val up = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, curX, curY, 0).apply {
+                        source = InputDevice.SOURCE_TOUCHSCREEN
+                    }
+                    targetView.dispatchTouchEvent(up)
+                    up.recycle()
+                }
+            }, delay)
+        }
+    }
+
+    private fun scrollUnderCursor(dirX: Int = 0, dirY: Int = 0) {
+        val w = (rootContainer.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat()
+        val h = (rootContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels).toFloat()
+        val sx = if (cursorX > 0f) cursorX else w / 2f
+        val sy = if (cursorY > 0f) cursorY else h / 2f
+        dispatchScrollAtRoot(sx, sy, dirX, dirY)
+        val msg = when {
+            dirY < 0 -> "Scroll Up"
+            dirY > 0 -> "Scroll Down"
+            dirX < 0 -> "Scroll Left"
+            else -> "Scroll Right"
+        }
+        showTvToast(msg)
     }
 
     private fun dispatchWebKey(keyCode: Int) {
@@ -871,15 +995,21 @@ class PlayerActivity : AppCompatActivity() {
             "vol_down" -> adjustVolume(AudioManager.ADJUST_LOWER)
             "fullscreen" -> toggleInlineFullscreen()
             "cursor_toggle" -> toggleCursorMode()
-            "dpad_up" -> moveCursor(0, -1, stepBoost = true)
-            "dpad_down" -> moveCursor(0, 1, stepBoost = true)
-            "dpad_left" -> moveCursor(-1, 0, stepBoost = true)
-            "dpad_right" -> moveCursor(1, 0, stepBoost = true)
+            "scroll_mode_toggle" -> toggleScrollMode()
+            "scroll_up" -> scrollUnderCursor(dirY = -1)
+            "scroll_down" -> scrollUnderCursor(dirY = 1)
+            "scroll_left" -> scrollUnderCursor(dirX = -1)
+            "scroll_right" -> scrollUnderCursor(dirX = 1)
+            "dpad_up" -> if (scrollModeEnabled) scrollUnderCursor(dirY = -1) else moveCursor(0, -1, stepBoost = true)
+            "dpad_down" -> if (scrollModeEnabled) scrollUnderCursor(dirY = 1) else moveCursor(0, 1, stepBoost = true)
+            "dpad_left" -> if (scrollModeEnabled) scrollUnderCursor(dirX = -1) else moveCursor(-1, 0, stepBoost = true)
+            "dpad_right" -> if (scrollModeEnabled) scrollUnderCursor(dirX = 1) else moveCursor(1, 0, stepBoost = true)
             "dpad_ok" -> if (cursorModeEnabled) clickAtCursor() else { tapWebCenter(); showTvToast("OK / Play-Pause") }
             "tap_center" -> { tapWebCenter(); showTvToast("Tapped Center") }
             "hud_toggle" -> toggleTvHud()
             "back" -> {
                 when {
+                    scrollModeEnabled -> toggleScrollMode(false)
                     cursorModeEnabled -> toggleCursorMode(false)
                     tvHudVisible -> hideTvHud()
                     fullscreenContainer != null && !webViewCrashed -> webView.webChromeClient?.onHideCustomView()
@@ -888,6 +1018,83 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun showLanguagePickerDialog() {
+        val dialog = Dialog(this)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = UiHelpers.roundedBg(UiHelpers.COLOR_SURFACE, 12, this@PlayerActivity, UiHelpers.COLOR_BORDER_STRONG)
+            setPadding(UiHelpers.dp(this@PlayerActivity, 18), UiHelpers.dp(this@PlayerActivity, 16), UiHelpers.dp(this@PlayerActivity, 18), UiHelpers.dp(this@PlayerActivity, 16))
+            layoutParams = ViewGroup.LayoutParams(UiHelpers.dp(this@PlayerActivity, 360), ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        panel.addView(TextView(this).apply {
+            text = UiHelpers.formatHeading("Preferred Audio Language")
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            UiHelpers.markDotHeading(this, bold = true)
+            setPadding(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 4))
+        })
+        panel.addView(TextView(this).apply {
+            text = "Syncs between phone and TV. For players with an internal menu, use Cursor + Scroll ▲/▼."
+            setTextColor(Color.parseColor(UiHelpers.COLOR_TEXT_MUTED))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 10))
+        })
+        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var initialFocus: View? = null
+        UserStore.PREFERRED_LANGUAGES.forEach { (code, label) ->
+            val active = code == preferredLanguage
+            val row = Button(this).apply {
+                text = if (active) "✓  $label" else label
+                isAllCaps = false
+                isFocusable = true
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                setTextColor(if (active) Color.parseColor("#34D399") else Color.parseColor(UiHelpers.COLOR_TEXT))
+                setTypeface(UiHelpers.headingTypeface(), Typeface.BOLD)
+                textSize = 13.5f
+                background = UiHelpers.focusableBg(
+                    if (active) UiHelpers.COLOR_SURFACE_ALT else UiHelpers.COLOR_BG,
+                    8,
+                    this@PlayerActivity,
+                    if (active) "#10B981" else UiHelpers.COLOR_BORDER,
+                    1,
+                    "#FFFFFF",
+                    2
+                )
+                setPadding(UiHelpers.dp(this@PlayerActivity, 14), 0, UiHelpers.dp(this@PlayerActivity, 14), 0)
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@PlayerActivity, 42)).apply {
+                    setMargins(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 5))
+                }
+                setOnClickListener {
+                    preferredLanguage = code
+                    userStore.setPreferredLanguage(code)
+                    applyPreferredLanguageJs(webView)
+                    loadCurrentStream()
+                    showTvToast("Language: $label")
+                    dialog.dismiss()
+                }
+            }
+            if (active) initialFocus = row
+            listCol.addView(row)
+        }
+        panel.addView(ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, UiHelpers.dp(this@PlayerActivity, 320))
+            addView(listCol)
+        })
+        dialog.setContentView(panel)
+        dialog.show()
+        initialFocus?.post { initialFocus?.requestFocus() }
+    }
+
+    private fun applyPreferredLanguageJs(targetView: WebView?) {
+        if (targetView == null || webViewCrashed) return
+        val code = preferredLanguage.trim().lowercase()
+        if (code.isBlank() || code == "auto") return
+        val label = userStore.getLanguageLabel(code).lowercase()
+        val js = "(function(){var code='$code',name='$label';function match(s){s=(s||'').toLowerCase();return s===code||s.indexOf(code)===0||s.indexOf(name)>=0;}function walk(d){if(!d)return;d.querySelectorAll('video').forEach(function(v){try{if(v.audioTracks&&v.audioTracks.length){var found=false;for(var k=0;k<v.audioTracks.length;k++){if(match(v.audioTracks[k].language)||match(v.audioTracks[k].label)){found=true;break;}}if(found){for(var i=0;i<v.audioTracks.length;i++){var t=v.audioTracks[i];t.enabled=match(t.language)||match(t.label);}}}if(v.textTracks&&v.textTracks.length){for(var j=0;j<v.textTracks.length;j++){var tt=v.textTracks[j];if(match(tt.language)||match(tt.label)){tt.mode='showing';}}}}catch(e){}});d.querySelectorAll('iframe').forEach(function(f){try{walk(f.contentDocument);}catch(e){}});}walk(document);})();"
+        targetView.evaluateJavascript(js, null)
     }
 
     private fun showServerPickerDialog() {
@@ -1107,7 +1314,7 @@ class PlayerActivity : AppCompatActivity() {
         val code = pairedCastCode ?: return
         val base = userStore.getCastServerUrl().takeIf { it.isNotBlank() } ?: return
         if (!forceReload && !userStore.isCastAutoSyncEnabled()) return
-        val syncKey = "$code:${item.imdbId}:$activeSeason:$activeEpisode:$activeServerId:$animeDub:${item.tmdbId.orEmpty()}:${item.malId.orEmpty()}"
+        val syncKey = "$code:${item.imdbId}:$activeSeason:$activeEpisode:$activeServerId:$animeDub:$preferredLanguage:${item.tmdbId.orEmpty()}:${item.malId.orEmpty()}"
         if (!forceReload && lastSyncedCastKey == syncKey) return
         lastSyncedCastKey = syncKey
         val payload = JSONObject().apply {
@@ -1117,6 +1324,7 @@ class PlayerActivity : AppCompatActivity() {
             put("episode", activeEpisode)
             put("serverId", activeServerId)
             put("dub", animeDub)
+            put("language", preferredLanguage)
             put("controllerName", "Android App")
             put("nonce", System.currentTimeMillis())
         }
@@ -1343,8 +1551,8 @@ class PlayerActivity : AppCompatActivity() {
 
         val url = when (item.mediaType) {
             "anime" -> StreamSources.getAnimeEmbedUrl(activeServerId, item, activeEpisode, animeDub, animeMapping?.malId)
-            "tv" -> StreamSources.getTvEmbedUrl(activeServerId, item, activeSeason, activeEpisode)
-            else -> StreamSources.getMovieEmbedUrl(activeServerId, item)
+            "tv" -> StreamSources.getTvEmbedUrl(activeServerId, item, activeSeason, activeEpisode, preferredLanguage)
+            else -> StreamSources.getMovieEmbedUrl(activeServerId, item, preferredLanguage)
         }
         currentEmbedUrl = url
 
@@ -1804,6 +2012,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
                     put("episode", activeEpisode)
                     put("serverId", activeServerId)
                     put("dub", animeDub)
+                    put("language", preferredLanguage)
                     put("controllerName", "Android App")
                     put("nonce", System.currentTimeMillis())
                 }
@@ -1811,7 +2020,7 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
                     if (ok) {
                         pairedCastCode = code
                         userStore.setPairedTvCode(code)
-                        lastSyncedCastKey = "$code:${item.imdbId}:$activeSeason:$activeEpisode:$activeServerId:$animeDub:${item.tmdbId.orEmpty()}:${item.malId.orEmpty()}"
+                        lastSyncedCastKey = "$code:${item.imdbId}:$activeSeason:$activeEpisode:$activeServerId:$animeDub:$preferredLanguage:${item.tmdbId.orEmpty()}:${item.malId.orEmpty()}"
                         updateCastButton()
                         Toast.makeText(this@PlayerActivity, "Casting to TV ${code.take(3)} ${code.takeLast(3)}", Toast.LENGTH_SHORT).show()
                         sheet.dismiss()
@@ -1897,6 +2106,16 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
             dpadRow.addView(rBtn("▼") { sendRemote("dpad_down", "Down") })
             dpadRow.addView(rBtn("►") { sendRemote("dpad_right", "Right") })
             remoteBox.addView(dpadRow)
+
+            val scrollRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, UiHelpers.dp(this@PlayerActivity, 6))
+            }
+            scrollRow.addView(rBtn("Scr ▲") { sendRemote("scroll_up", "Scroll Up") })
+            scrollRow.addView(rBtn("Scr ▼") { sendRemote("scroll_down", "Scroll Down") })
+            scrollRow.addView(rBtn("Scroll Mode", 1.2f) { sendRemote("scroll_mode_toggle", "Scroll Mode") })
+            scrollRow.addView(rBtn("Lang") { sheet.dismiss(); showLanguagePickerDialog() })
+            remoteBox.addView(scrollRow)
 
             val utilRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -2137,7 +2356,10 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                if (!isDownloadPortal) playerProgress.visibility = View.GONE
+                if (!isDownloadPortal) {
+                    playerProgress.visibility = View.GONE
+                    applyPreferredLanguageJs(view)
+                }
                 view?.evaluateJavascript(AdBlocker.POPUP_GUARD_JS, null)
             }
 
@@ -2310,7 +2532,26 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
-            if (cursorModeEnabled) {
+            if (scrollModeEnabled) {
+                when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> { scrollUnderCursor(dirY = -1); return true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { scrollUnderCursor(dirY = 1); return true }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { scrollUnderCursor(dirX = -1); return true }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { scrollUnderCursor(dirX = 1); return true }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                        clickAtCursor()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_YELLOW -> {
+                        toggleTvHud()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_BACK -> {
+                        toggleScrollMode(false)
+                        return true
+                    }
+                }
+            } else if (cursorModeEnabled) {
                 when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_UP -> { moveCursor(0, -1); return true }
                     KeyEvent.KEYCODE_DPAD_DOWN -> { moveCursor(0, 1); return true }
@@ -2318,6 +2559,14 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
                     KeyEvent.KEYCODE_DPAD_RIGHT -> { moveCursor(1, 0); return true }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                         clickAtCursor()
+                        return true
+                    }
+                    KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                        scrollUnderCursor(dirY = -1)
+                        return true
+                    }
+                    KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                        scrollUnderCursor(dirY = 1)
                         return true
                     }
                     KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO, KeyEvent.KEYCODE_PROG_YELLOW -> {
@@ -2332,6 +2581,14 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
             }
 
             when (event.keyCode) {
+                KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
+                    scrollUnderCursor(dirY = -1)
+                    return true
+                }
+                KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                    scrollUnderCursor(dirY = 1)
+                    return true
+                }
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> {
                     togglePlayPauseSmart("toggle")
                     return true
@@ -2362,6 +2619,10 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
                 }
                 KeyEvent.KEYCODE_PROG_BLUE -> {
                     toggleCursorMode()
+                    return true
+                }
+                KeyEvent.KEYCODE_PROG_GREEN -> {
+                    toggleScrollMode()
                     return true
                 }
                 KeyEvent.KEYCODE_PROG_RED -> {
@@ -2400,6 +2661,10 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#000;}
     private fun setupBackHandler() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (scrollModeEnabled) {
+                    toggleScrollMode(false)
+                    return
+                }
                 if (cursorModeEnabled) {
                     toggleCursorMode(false)
                     return
